@@ -1,0 +1,308 @@
+// Package box creates, runs and deletes boxes.
+//
+// A box is one folder in ~/throwboxes. It holds everything that belongs to
+// the box, so deleting the folder deletes the box:
+//
+//	box.json      name and settings
+//	inbox/        files for Claude
+//	outbox/       files from Claude
+//	disk.qcow2    thin copy of the base image
+//	seed.iso      first-start settings: host name and SSH key
+//	key, key.pub  SSH key that only opens this box
+//	qmp.sock      control socket of QEMU
+//	console.log   boot messages
+//	qemu.log      errors from QEMU, locked while the box runs
+package box
+
+import (
+	"crypto/rand"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"sort"
+	"strings"
+	"syscall"
+	"time"
+	"unicode"
+)
+
+// Box is the content of box.json.
+type Box struct {
+	Name    string    `json:"name"`
+	ID      string    `json:"id"` // folder and host name
+	CPUs    int       `json:"cpus"`
+	RAM     int       `json:"ram_gb"`
+	CID     uint32    `json:"cid"` // vsock address of the VM
+	Created time.Time `json:"created"`
+
+	dir string
+}
+
+// Home is the folder that holds all boxes.
+func Home() string {
+	if dir := os.Getenv("THROWBOX_HOME"); dir != "" {
+		return dir
+	}
+	return filepath.Join(os.Getenv("HOME"), "throwboxes")
+}
+
+// baseImage returns the image new boxes are copied from. It resolves the
+// link, because a box must keep using the image it was made from.
+func baseImage() (string, error) {
+	data := os.Getenv("THROWBOX_DATA")
+	if data == "" {
+		share := os.Getenv("XDG_DATA_HOME")
+		if share == "" {
+			share = filepath.Join(os.Getenv("HOME"), ".local", "share")
+		}
+		data = filepath.Join(share, "throwbox")
+	}
+	path, err := filepath.EvalSymlinks(filepath.Join(data, "base.qcow2"))
+	if errors.Is(err, os.ErrNotExist) {
+		return "", errors.New(`the base image is missing, please run "make image" first`)
+	}
+	return path, err
+}
+
+var umlauts = strings.NewReplacer("ä", "ae", "ö", "oe", "ü", "ue", "ß", "ss")
+
+// makeID turns "My fun project!" into "my-fun-project".
+func makeID(name string) (string, error) {
+	for _, r := range name {
+		if !unicode.IsPrint(r) {
+			return "", errors.New("the name contains unprintable characters")
+		}
+	}
+	words := strings.FieldsFunc(umlauts.Replace(strings.ToLower(name)), func(r rune) bool {
+		return (r < 'a' || r > 'z') && (r < '0' || r > '9')
+	})
+	id := strings.Join(words, "-")
+	if id == "" {
+		return "", errors.New("the name needs at least one letter from a to z or a digit")
+	}
+	if len(id) > 40 {
+		return "", errors.New("the name is too long (at most 40 characters)")
+	}
+	return id, nil
+}
+
+// Create makes a new box but does not start it.
+func Create(name string, cpus, ram int) (*Box, error) {
+	name = strings.TrimSpace(name)
+	id, err := makeID(name)
+	if err != nil {
+		return nil, err
+	}
+	if cpus < 1 || cpus > runtime.NumCPU() {
+		return nil, fmt.Errorf("CPU threads must be between 1 and %d", runtime.NumCPU())
+	}
+	if ram < 1 {
+		return nil, errors.New("a box needs at least 1 GB of RAM")
+	}
+	if strings.Contains(Home(), ",") {
+		return nil, fmt.Errorf("QEMU cannot handle the comma in %s", Home())
+	}
+	base, err := baseImage()
+	if err != nil {
+		return nil, err
+	}
+
+	b := &Box{Name: name, ID: id, CPUs: cpus, RAM: ram, CID: randomCID(),
+		Created: time.Now().Truncate(time.Second), dir: filepath.Join(Home(), id)}
+	if err := os.MkdirAll(Home(), 0o700); err != nil {
+		return nil, err
+	}
+	if err := os.Mkdir(b.dir, 0o700); errors.Is(err, os.ErrExist) {
+		return nil, fmt.Errorf("there is already a box called %q", id)
+	} else if err != nil {
+		return nil, err
+	}
+	if err := b.fill(base); err != nil {
+		os.RemoveAll(b.dir)
+		return nil, err
+	}
+	return b, nil
+}
+
+// fill puts everything into the new, empty folder. box.json comes last: a
+// folder without it is not a box.
+func (b *Box) fill(base string) error {
+	for _, dir := range []string{"inbox", "outbox"} {
+		if err := os.Mkdir(b.path(dir), 0o700); err != nil {
+			return err
+		}
+	}
+	if err := command("ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-C", "throwbox", "-f", b.path("key")); err != nil {
+		return err
+	}
+	if err := b.writeSeed(); err != nil {
+		return err
+	}
+	if err := command("qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", base, b.path("disk.qcow2")); err != nil {
+		return err
+	}
+	data, err := json.MarshalIndent(b, "", "  ")
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(b.path("box.json"), append(data, '\n'), 0o600)
+}
+
+// writeSeed makes the small disk that cloud-init reads on the first start.
+func (b *Box) writeSeed() error {
+	key, err := os.ReadFile(b.path("key.pub"))
+	if err != nil {
+		return err
+	}
+	// JSON is valid YAML, which avoids all quoting problems.
+	user, err := json.Marshal(map[string]any{
+		"users": []any{map[string]any{
+			"name":                "claude",
+			"ssh_authorized_keys": []string{strings.TrimSpace(string(key))},
+		}},
+		"ssh_genkeytypes": []string{"ed25519"},
+	})
+	if err != nil {
+		return err
+	}
+	meta, err := json.Marshal(map[string]string{
+		"instance-id":    fmt.Sprintf("%s-%d", b.ID, b.CID),
+		"local-hostname": b.ID,
+	})
+	if err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp(b.dir, "seed")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(tmp)
+	files := map[string][]byte{
+		"user-data": append([]byte("#cloud-config\n"), user...),
+		"meta-data": meta,
+	}
+	for name, data := range files {
+		if err := os.WriteFile(filepath.Join(tmp, name), data, 0o600); err != nil {
+			return err
+		}
+	}
+	return command("xorriso", "-as", "mkisofs", "-quiet", "-V", "cidata", "-J", "-r", "-o", b.path("seed.iso"), tmp)
+}
+
+// Find returns the box with this name or ID.
+func Find(name string) (*Box, error) {
+	id, err := makeID(name)
+	if err != nil {
+		return nil, err
+	}
+	b, err := load(id)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("there is no box called %q", name)
+	}
+	return b, err
+}
+
+func load(id string) (*Box, error) {
+	dir := filepath.Join(Home(), id)
+	data, err := os.ReadFile(filepath.Join(dir, "box.json"))
+	if err != nil {
+		return nil, err
+	}
+	b := &Box{}
+	if err := json.Unmarshal(data, b); err != nil {
+		return nil, fmt.Errorf("%s/box.json: %w", dir, err)
+	}
+	if b.ID != id {
+		return nil, fmt.Errorf("%s/box.json belongs to another box (%q)", dir, b.ID)
+	}
+	b.dir = dir
+	return b, nil
+}
+
+// List returns all boxes, oldest first.
+func List() ([]*Box, error) {
+	files, err := filepath.Glob(filepath.Join(Home(), "*", "box.json"))
+	if err != nil {
+		return nil, err
+	}
+	boxes := []*Box{}
+	for _, file := range files {
+		b, err := load(filepath.Base(filepath.Dir(file)))
+		if err != nil {
+			return nil, err
+		}
+		boxes = append(boxes, b)
+	}
+	sort.SliceStable(boxes, func(i, j int) bool { return boxes[i].Created.Before(boxes[j].Created) })
+	return boxes, nil
+}
+
+// OutboxFiles returns how many entries the outbox has.
+func (b *Box) OutboxFiles() (int, error) {
+	entries, err := os.ReadDir(b.path("outbox"))
+	return len(entries), err
+}
+
+// Delete switches the box off and removes it forever. With keepOutbox, it
+// first moves the outbox to _kept and returns the new place.
+func (b *Box) Delete(keepOutbox bool) (kept string, err error) {
+	unlock, err := b.lock()
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	if err := b.powerOff(); err != nil {
+		return "", err
+	}
+	if keepOutbox {
+		dir := filepath.Join(Home(), "_kept")
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return "", err
+		}
+		kept = filepath.Join(dir, b.ID+"-"+time.Now().Format("20060102-150405"))
+		if err := os.Rename(b.path("outbox"), kept); err != nil {
+			return "", fmt.Errorf("could not keep the outbox, nothing was deleted: %w", err)
+		}
+	}
+	return kept, os.RemoveAll(b.dir)
+}
+
+func (b *Box) path(name string) string { return filepath.Join(b.dir, name) }
+
+// lock makes sure only one command at a time starts, stops or deletes a box.
+func (b *Box) lock() (unlock func(), err error) {
+	dir, err := os.Open(b.dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		dir.Close()
+		return nil, fmt.Errorf("%q is being started, stopped or deleted right now", b.Name)
+	}
+	return func() { dir.Close() }, nil
+}
+
+// randomCID picks a vsock address. All VMs on the PC share these numbers, so
+// a random one out of two billion avoids collisions. 0 to 2 are reserved.
+func randomCID() uint32 {
+	var n [4]byte
+	rand.Read(n[:])
+	return 1000 + binary.NativeEndian.Uint32(n[:])%(1<<31-1000)
+}
+
+// command runs a program and includes its output in the error.
+func command(name string, args ...string) error {
+	out, err := exec.Command(name, args...).CombinedOutput()
+	if errors.Is(err, exec.ErrNotFound) {
+		return fmt.Errorf("%s is missing, please install it", name)
+	}
+	if err != nil {
+		return fmt.Errorf("%s: %w: %s", name, err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}

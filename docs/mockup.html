@@ -4,14 +4,18 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
 <title>Throwbox mockup</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath fill='%236b4a2b' d='M8 20l6-8h20l6 8z'/%3E%3Cpath fill='%23e0bf95' d='M8 20l6-8-7-5-6 8zM40 20l-6-8 7-5 6 8z'/%3E%3Cpath fill='%23c89b6a' d='M8 20h32v22H8z'/%3E%3Cpath fill='none' stroke='%2324201c' stroke-width='4' d='M14 26l6 5-6 5M24 37h9'/%3E%3C/svg%3E">
 <style>
+/* Logo font: Saira Stencil One (SIL Open Font License 1.1), only the letters of "Throwbox". */
+@font-face{font-family:Stencil;src:url(data:font/woff2;base64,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)}
 :root{color-scheme:light dark;
- --bg:light-dark(#fff,#17191c);--side:light-dark(#f1f2f0,#1f2226);--ink:light-dark(#1a1c1e,#eceeea);
- --dim:light-dark(#5c6266,#a3aaad);--line:light-dark(#d8dbd8,#363b40);--acc:light-dark(#0b6b75,#5cc4cf);
- --accink:light-dark(#fff,#0c2023);--ask:light-dark(#ffe9d6,#46301c);--askline:light-dark(#d9721a,#f09a4c);--bad:light-dark(#b3261e,#ff8f85)}
+ --bg:light-dark(#fffdf9,#211d19);--side:light-dark(#f6efe4,#2a2520);--ink:light-dark(#24201c,#f3ece2);
+ --dim:light-dark(#6b6055,#b8ab9a);--line:light-dark(#e0d5c5,#453c33);--acc:light-dark(#2463c9,#8fb4f5);
+ --accink:light-dark(#fff,#14203a);--ask:light-dark(#fde7d6,#4a2c17);--askline:#e8691b;--bad:light-dark(#b3261e,#ff8f85);
+ --card:light-dark(#f3e4cf,#4a3a2a);--cardline:#c89b6a}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
-body{margin:0;display:grid;grid-template:minmax(0,1fr) auto/250px minmax(0,1fr);background:var(--bg);color:var(--ink);font:15px/1.45 "Noto Sans","Segoe UI",system-ui,sans-serif}
+body{margin:0;display:grid;grid-template:minmax(0,1fr) auto/260px minmax(0,1fr);background:var(--bg);color:var(--ink);font:14px/1.5 "JetBrains Mono","Noto Sans Mono",monospace}
 button,input,textarea{font:inherit;color:inherit}
 button{padding:7px 13px;border:1px solid var(--line);border-radius:7px;background:var(--bg);cursor:pointer}
 button:disabled{opacity:.5;cursor:default}
@@ -19,32 +23,39 @@ button:hover:enabled{border-color:var(--acc)}
 button.main{background:var(--acc);border-color:var(--acc);color:var(--accink);font-weight:600}
 button.bad{color:var(--bad)}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
-h1{margin:0;font-size:23px;line-height:1.2;overflow-wrap:anywhere}
-h2{margin:0 0 8px;font-size:15px}
+h1{margin:0;font-size:22px;line-height:1.2;overflow-wrap:anywhere}
+h2{margin:0 0 8px;font-size:14px}
 small,.dim{color:var(--dim);font-size:13px}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.grow{flex:1}
 aside{background:var(--side);border-right:1px solid var(--line);padding:14px 10px;display:flex;flex-direction:column;gap:4px;overflow:auto}
-aside b.logo{font-size:18px;padding:0 8px 8px}
+aside b.logo{display:flex;gap:9px;align-items:center;font:27px/1 Stencil,sans-serif;padding:2px 4px 12px}
+.carton{flex:none;overflow:visible}
+.cur{animation:blink 1.1s steps(1) infinite}@keyframes blink{50%{opacity:0}}
+.thrown{position:fixed;left:50%;top:42%;margin:-80px;z-index:9;pointer-events:none;animation:throw 1.1s ease-in forwards}
+@keyframes throw{0%{transform:none}25%{transform:scale(.8,.55) rotate(-8deg)}40%{transform:scale(.55,.5) rotate(14deg)}55%{transform:translate(-40px,20px) scale(.5) rotate(-20deg)}100%{transform:translate(75vw,-75vh) scale(.35) rotate(560deg)}}
+.toast{position:fixed;right:20px;bottom:52px;display:flex;gap:12px;align-items:center;padding:11px 16px;background:var(--bg);border:1px solid var(--cardline);border-radius:9px;z-index:8}
+.empty{margin:auto;text-align:center;display:grid;gap:12px;justify-items:center}
 aside .main{margin-bottom:10px}
-.item{display:grid;grid-template-columns:16px 1fr auto;gap:8px;align-items:center;text-align:left;border-color:transparent;background:none;width:100%}
+.item{display:grid;grid-template-columns:24px 1fr auto;gap:8px;align-items:center;text-align:left;border-color:transparent;background:none;width:100%}
 .item[aria-current=true]{background:var(--bg);border-color:var(--line)}
-.item span:nth-child(2){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dot{width:10px;height:10px;border-radius:50%;border:2px solid var(--dim)}
-.dot.on{background:var(--acc);border-color:var(--acc)}
+.item>span:nth-child(2){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .badge{background:var(--askline);color:#1a1c1e;border-radius:9px;padding:0 7px;font-size:13px;font-weight:600}
-.ico{width:16px;height:16px;min-width:0;fill:none;stroke:currentColor;stroke-width:1.5}
+.ico{justify-self:center;width:16px;height:16px;min-width:0;fill:none;stroke:currentColor;stroke-width:1.5}
 .lab{margin:14px 8px 4px;font-size:13px;color:var(--dim)}
 main>*{flex-shrink:0}.num{font-variant-numeric:tabular-nums;font-size:13px}
-.hello h1{font-size:34px}.hello p{margin:4px 0 6px;font-size:18px;color:var(--dim)}
+.hello h1{font-size:32px}.hello h1 .cur{display:inline-block;width:.55em;height:.12em;background:var(--askline);margin-left:.12em}.hello p{margin:4px 0 6px;font-size:16px;color:var(--dim)}
 .dash td,.dash th{text-align:left;padding:10px}.dash .off{color:var(--dim)}.dash td:last-child{text-align:right}
 .name{display:flex;gap:10px;align-items:center;border:0;background:none;padding:4px 0;font-weight:600;text-align:left}.name:hover{color:var(--acc)}
-.m{display:flex;gap:10px;align-items:center}.m .bar{width:110px}.m .num{white-space:nowrap;font-size:14px}
+.ht{white-space:nowrap}.ht i{font-style:normal;color:var(--acc)}.ht u{text-decoration:none;color:var(--line)}
+kbd{font:inherit;font-size:12px;color:var(--dim);border:1px solid var(--line);border-radius:4px;padding:0 5px}
+.win{display:block;font-weight:400}.win b{color:var(--acc)}
+
 main{overflow:auto;padding:18px 22px;display:flex;flex-direction:column;gap:14px}
 .ask{background:var(--ask);border:1px solid var(--askline);border-radius:9px;padding:11px 14px}
 .work{flex:1 0 auto;display:grid;grid-template-columns:minmax(0,1fr) 270px;gap:16px;min-height:400px}
-.term{background:#121416;color:#dfe3e0;border-radius:9px;display:flex;flex-direction:column;font:14px/1.55 "JetBrains Mono","Noto Sans Mono",monospace;overflow:hidden;min-height:360px}
+.term{background:light-dark(#24201c,#15120f);color:#f0e9df;border-radius:9px;display:flex;flex-direction:column;line-height:1.55;overflow:hidden;min-height:360px}
 .term pre{margin:0;padding:14px;flex:1;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit}
-.term form{display:flex;gap:8px;padding:10px 14px;border-top:1px solid #3a4045}
+.term form{display:flex;gap:8px;padding:10px 14px;border-top:1px solid #4d443b}
 .term input{flex:1;background:none;border:0;outline:0;color:inherit}
 .files{display:flex;flex-direction:column;gap:14px}
 .drop{border:1px solid var(--line);border-radius:9px;padding:12px}
@@ -61,17 +72,17 @@ svg{display:block}.netgrid{display:grid;grid-template-columns:minmax(0,5fr) minm
 .map svg{width:100%;max-width:560px;margin:auto;touch-action:none;user-select:none}
 svg text{fill:var(--ink);font-size:14px;text-anchor:middle}svg text.s{fill:var(--dim);font-size:12px}
 svg rect{fill:var(--side);stroke:var(--line);stroke-width:1.5}
-.nbox{cursor:grab}.nbox rect{fill:var(--bg);stroke:var(--acc);stroke-width:2}.nbox.off rect{stroke:var(--dim);stroke-dasharray:5 4}
+.nbox{cursor:grab}.nbox rect{fill:var(--card);stroke:var(--cardline);stroke-width:2}.nbox.off rect{fill:var(--bg);stroke-dasharray:5 4}
 .nnet rect{fill:var(--acc);stroke:none}.nnet text,.nnet text.s{fill:var(--accink)}
 .ln{stroke:var(--dim);stroke-width:2;fill:none}.ln.net{stroke:var(--acc);stroke-width:3}.ln.live{stroke-dasharray:7 6;animation:f 1s linear infinite}
 .hit{stroke:transparent;stroke-width:18;fill:none;cursor:pointer}.hit:hover{stroke:color-mix(in srgb,var(--bad) 35%,transparent)}
 @keyframes f{to{stroke-dashoffset:-13}}
-@media(prefers-reduced-motion:reduce){.ln.live{animation:none}}
+@media(prefers-reduced-motion:reduce){.ln.live,.cur{animation:none}.thrown{display:none}}
 dialog{border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);padding:20px;width:min(460px,92vw)}
 dialog::backdrop{background:#0008}
 dialog form{display:grid;gap:13px}dialog input:not([type=checkbox]),dialog textarea{width:100%;padding:8px 10px;border:1px solid var(--line);border-radius:7px;background:var(--bg)}
 footer{grid-column:1/-1;border-top:1px solid var(--line);background:var(--side);padding:7px 14px;display:flex;gap:12px;font-size:13px}
-footer code{flex:1;font-family:"JetBrains Mono","Noto Sans Mono",monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+footer code{flex:1;font:inherit;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:900px){.work{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:620px){body{grid-template:auto 1fr auto/minmax(0,1fr)}aside{border:0;max-height:38vh}}
 </style>
@@ -79,13 +90,14 @@ footer code{flex:1;font-family:"JetBrains Mono","Noto Sans Mono",monospace;overf
 <body>
 <aside id="side"></aside>
 <main id="main"></main>
-<footer><span class="dim">Last command</span><code id="cmd">throwbox stats --json</code><span class="dim">Mockup, sample data</span></footer>
+<footer><code><span class="dim">$</span> <span id="cmd">tbox stats --json</span></code><span class="dim">Mockup, sample data</span></footer>
 
 <dialog id="dnew"><form method="dialog">
- <h1>New throwbox</h1>
+ <h1>New box</h1>
  <label>Name<input id="nname" required maxlength="40" placeholder="my fun project" autocomplete="off"></label>
  <div class="row"><label class="grow">CPU threads<input id="ncpu" type="number" value="4" min="1" max="24"></label><label class="grow">RAM in GB<input id="nram" type="number" value="4" min="1" max="48"></label></div>
- <label>Extra instructions for Claude (optional)<textarea id="nprompt" rows="2"></textarea></label>
+ <label>Start instructions<textarea id="nstart" rows="3" placeholder="Read idea.md and build a small game."></textarea><small>Claude begins with this right away. Leave it empty to start in the terminal yourself.</small></label>
+ <label>Win condition<textarea id="nwin" rows="2" maxlength="4000" placeholder="The game starts and all tests pass."></textarea><small>Claude works until this is met, then you get a desktop notification. Name something it can check.</small></label>
  <label class="chk"><input type="checkbox" id="npkg"><span>Allow programming packages<br><small>Debian, PyPI, npm and GitHub. Data could also leave through these sites.</small></span></label>
  <div class="row"><span class="grow"></span><button type="button" data-a="close">Cancel</button><button class="main" value="ok">Create</button></div>
 </form></dialog>
@@ -103,31 +115,67 @@ const $=i=>document.getElementById(i);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 let nets=['lab'], view='dash', cur=1, next=5;
 let boxes=[
- {id:1,name:'my fun project',on:true,cpu:38,cpus:4,ram:2.1,max:4,disk:3.4,tok:[182,640,1210],nets:['lab'],ports:[443],limit:250,ask:'github.com',
+ {id:1,name:'my fun project',on:true,cpu:38,cpus:4,ram:2.1,max:4,disk:3.4,tok:[182,640,1210],nets:['lab'],ports:[443],limit:250,win:'The game starts and all tests pass',won:false,ask:'github.com',
   inbox:['idea.md','sketch.png'],outbox:['summary.md','game.zip'],
   term:'> Read idea.md and build a first version of the game.\n\n● Read(inbox/idea.md)\n● Write(game/main.py)\n● Bash(pytest -q)\n  6 passed\n\n● Bash(git clone git@github.com:example/sprites.git)\n  Waiting for your approval…\n'},
- {id:2,name:'api server',on:true,cpu:6,cpus:4,ram:1.4,max:4,disk:2.8,tok:[45,310,310],nets:['lab'],ports:[443,22],ask:'',
+ {id:2,name:'api server',on:true,cpu:6,cpus:4,ram:1.4,max:4,disk:2.8,tok:[45,310,310],nets:['lab'],ports:[443,22],win:'GET /health returns 200',won:true,ask:'',
   inbox:['openapi.yaml'],outbox:['api-server.tar.gz'],term:'> Build the API from openapi.yaml and start it on port 8080.\n\n● The server is running. Other boxes in "lab" can reach it at\n  http://api-server.box:8080\n'},
- {id:3,name:'csv cleanup',on:false,cpu:0,cpus:4,ram:0,max:4,disk:1.1,tok:[0,88,88],nets:[],ports:[443],ask:'',inbox:['raw.csv'],outbox:['clean.csv','summary.md'],term:'● Done. The result is in outbox/clean.csv.\n'},
+ {id:3,name:'csv cleanup',on:false,cpu:0,cpus:4,ram:0,max:4,disk:1.1,tok:[0,88,88],nets:[],ports:[443],win:'clean.csv has no empty rows',won:true,ask:'',inbox:['raw.csv'],outbox:['clean.csv','summary.md'],term:'● Done. The result is in outbox/clean.csv.\n'},
  {id:4,name:'compiler test',on:false,cpu:0,cpus:8,ram:0,max:8,disk:5.2,tok:[0,120,970],nets:[],ports:[443],ask:'',inbox:[],outbox:[],term:'● Build finished.\n'}];
 const full=b=>!!b.limit&&b.tok[0]>=b.limit;
 const box=()=>boxes.find(b=>b.id===cur);
-const run=c=>$('cmd').textContent='throwbox '+c;
+const run=c=>$('cmd').textContent='tbox '+c;
 const q=b=>'"'+b.name+'"';
 const k=n=>n>=1000?(n/1000).toFixed(2)+' M':n+' k';
 const share=b=>Math.round(100*b.tok[1]/(boxes.reduce((s,x)=>s+x.tok[1],0)||1));
 
 const ico=d=>`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="${d}"/></svg>`;
 const ICON={dash:ico('M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z'),map:ico('M6 2h4v4H6zM1 10h4v4H1zM11 10h4v4h-4zM8 6v2M3 10V8h10v2'),usage:ico('M2 14V9M6 14V4M10 14V7M14 14V2')};
+// The carton shows the state of a box: on, off, ask, full.
+const LABEL={on:'Running',off:'Stopped',ask:'Needs your approval',full:'Daily limit reached'};
+const state=b=>b.ask?'ask':b.on?'on':full(b)?'full':'off';
+function carton(st,size,cls=''){
+ const p=(d,f)=>`<path d="${d}" fill="${f}"/>`,ln=(d,c,w,k='')=>`<path class="${k}" d="${d}" fill="none" stroke="${c}" stroke-width="${w}"/>`;
+ const open=st==='on'||st==='ask'||st==='logo';
+ let g=open?p('M8 20l6-8h20l6 8z','#6b4a2b')+p('M8 20l6-8-7-5-6 8zM40 20l-6-8 7-5 6 8z','#e0bf95'):p('M8 20l5-8h22l5 8z','#e0bf95');
+ g+=p('M8 20h32v22H8z','#c89b6a')+p('M8 20h32v2.5H8z','#a97e50');
+ if(st==='on'||st==='logo')g+=ln('M14 27l6 5-6 5','#24201c',3.5)+ln('M24 37.5h9','#24201c',3.5,'cur');
+ if(st==='ask')g+=p('M15 24h18v16H15z','#e8691b')+ln('M24 27v6.5M24 35.5v3','#fff',3.5);
+ if(st==='off')g+=p('M21 12h6l1 8v10h-8V20z','#f6ead6');
+ if(st==='full')g+=`<g transform="rotate(-12 24 32)">${ln('M12 26h24v11H12z','#a3211a',2.5)}${ln('M16 31.5h16','#a3211a',4)}</g>`;
+ if(st==='logo')g=`<g transform="rotate(-14 24 26)">${g}</g>`+ln('M-7 25h7M-9 34h10','#c89b6a',2.5);
+ return `<svg class="carton ${cls}" width="${size}" height="${size}" viewBox="0 0 48 48" role="img" aria-label="${LABEL[st]||'Throwbox'}"><title>${LABEL[st]||'Throwbox'}</title>${g}</svg>`;
+}
+function toast(icon,html,ms){
+ document.querySelectorAll('.toast').forEach(x=>x.remove());
+ document.body.insertAdjacentHTML('beforeend',`<div class="toast" role="status">${icon}<span>${html}</span></div>`);
+ const m=document.querySelector('.toast');setTimeout(()=>m.remove(),ms);
+}
+// In the real tool this is a KDE notification sent with notify-send.
+function wonGame(id){
+ const b=boxes.find(x=>x.id===id);if(!b||!b.on||b.won)return;
+ b.won=true;b.term+='\n● Goal met. The result is in the outbox.\n';b.outbox.push('summary.md');
+ toast(carton('on',40),`<b>${esc(b.name)}: win condition met</b><br><small>${esc(b.win)}</small>`,9000);
+ if(!document.activeElement.matches('input,textarea'))draw();
+}
+function throwAway(name,kept){
+ document.querySelectorAll('.thrown').forEach(x=>x.remove());
+ document.body.insertAdjacentHTML('beforeend',carton('off',160,'thrown'));
+ const t=document.querySelector('.thrown');setTimeout(()=>t.remove(),1200);
+ toast(kept?carton('off',34):'',`<b>${esc(name)}</b> is gone.${kept?'<br><small>The outbox is safe in ~/throwboxes/_kept/</small>':''}`,5000);
+}
+// Meters like in htop: [||||||......] 38%
+const bars=(pct,n=14)=>{const f=Math.max(0,Math.min(n,Math.round(pct*n/100)));return `<i>${'|'.repeat(f)}</i><u>${'.'.repeat(n-f)}</u>`;};
+const meter=(id,text,pct)=>`<span class="ht">[<span id="${id}">${bars(pct)}</span>] <span id="${id}t">${text}</span></span>`;
 function side(){
- const nav=(v,t)=>`<button class="item" data-a="view" data-v="${v}" aria-current="${view===v}">${ICON[v]}<span>${t}</span></button>`;
- $('side').innerHTML='<b class="logo">Throwbox</b><button class="main" data-a="new">New throwbox</button>'+nav('dash','Dashboard')+nav('map','Network')+nav('usage','Usage')+'<h2 class="lab">Your boxes</h2>'+
-  boxes.map(b=>`<button class="item" data-a="open" data-id="${b.id}" aria-current="${view==='box'&&b.id===cur}"><span class="dot ${b.on?'on':''}" title="${b.on?'Running':'Stopped'}"></span><span>${esc(b.name)}</span>${b.ask?'<span class="badge" title="Waiting for approval">1</span>':''}</button>`).join('');
+ const nav=(v,t)=>`<button class="item" data-a="view" data-v="${v}" aria-current="${view===v}">${ICON[v]}<span>${t}</span><kbd>${v[0]}</kbd></button>`;
+ $('side').innerHTML='<b class="logo">'+carton('logo',40)+'<span>Throwbox</span></b><button class="main" data-a="new">New box <kbd style="color:inherit;border-color:currentColor">n</kbd></button>'+nav('dash','Dashboard')+nav('map','Network')+nav('usage','Usage')+'<h2 class="lab">Your boxes</h2>'+
+  boxes.map(b=>`<button class="item" data-a="open" data-id="${b.id}" aria-current="${view==='box'&&b.id===cur}">${carton(state(b),24)}<span>${esc(b.name)}</span>${b.ask?'<span class="badge" title="Waiting for approval">1</span>':''}</button>`).join('');
 }
 function boxView(){
- const b=box(); if(!b)return '<h1>No throwboxes</h1><div>Create one to start working with Claude.</div>';
+ const b=box(); if(!b)return `<div class="empty">${carton('on',140)}<h1>No boxes yet</h1><div>Create one to start working with Claude.</div></div>`;
  const files=a=>a.length?'<ul>'+a.map(f=>`<li>${esc(f)}</li>`).join('')+'</ul>':'<div class="dim">Empty</div>';
- return `<div class="row"><div class="grow"><h1>${esc(b.name)}</h1><small>${b.on?'Running':full(b)?'Stopped: daily limit reached':'Stopped'}</small></div>
+ return `<div class="row">${carton(state(b),46)}<div class="grow"><h1>${esc(b.name)}</h1><small>${b.on?'Running':full(b)?'Stopped: daily limit reached':'Stopped'}</small>${win(b)}</div>
   <button data-a="toggle" ${full(b)?'disabled title="Raise the limit to start again"':''}>${b.on?'Stop':'Start'}</button><button class="bad" data-a="del">Delete</button></div>
  ${b.ask?`<div class="ask"><b>Claude wants to use port 22 (SSH) to ${esc(b.ask)}</b><div class="dim">Without an answer, it is denied after 60 seconds.</div><div class="row" style="margin-top:9px">
   <button class="main" data-a="ok" data-v="once">Allow once</button><button data-a="ok" data-v="box">Always for this box</button><button data-a="ok" data-v="all">Always for all boxes</button><button class="bad" data-a="deny">Deny</button></div></div>`:''}
@@ -141,20 +189,21 @@ function boxView(){
 }
 function usageView(){
  return `<h1>Usage</h1><div class="dim">All boxes share your Claude plan's limits. Shares compare your boxes over the last 7 days.</div><div style="overflow:auto"><table><tr><th>Box</th><th>Today</th><th>7 days</th><th>Total</th><th style="width:26%">Share</th><th>Disk</th></tr>${
- boxes.slice().sort((a,b)=>b.tok[1]-a.tok[1]).map(b=>`<tr><td>${esc(b.name)}</td><td>${k(b.tok[0])}</td><td>${k(b.tok[1])}</td><td>${k(b.tok[2])}</td><td>${share(b)}%<div class="bar"><i style="width:${share(b)}%"></i></div></td><td>${b.disk} GB</td></tr>`).join('')}</table></div>`;
+ boxes.slice().sort((a,b)=>b.tok[1]-a.tok[1]).map(b=>`<tr><td>${esc(b.name)}</td><td>${k(b.tok[0])}</td><td>${k(b.tok[1])}</td><td>${k(b.tok[2])}</td><td><span class="ht">[${bars(share(b),16)}] ${String(share(b)).padStart(2,'\u2007')}%</span></td><td>${b.disk} GB</td></tr>`).join('')}</table></div>`;
 }
-const meter=(id,text,pct)=>`<div class="m"><div class="bar"><i id="${id}" style="width:${pct}%"></i></div><span class="num" id="${id}t">${text}</span></div>`;
+
 const are=(n,one,many)=>n===1?`is 1 ${one}`:`are ${n||'no'} ${many}`;
+const win=b=>b.win?`<small class="win">${b.won?'<b>[x]</b>':'[ ]'} ${esc(b.win)}</small>`:'';
 function dashView(){
  const on=boxes.filter(b=>b.on).length,ask=boxes.filter(b=>b.ask);
- return `<div class="hello"><h1>gm alex</h1><p>There ${are(on,'box','boxes')} running${ask.length?`, and ${ask.length} ${ask.length===1?'needs':'need'} your approval`:''}.</p></div>
+ return `<div class="hello"><h1>gm alex<span class="cur"></span></h1><p>There ${are(on,'box','boxes')} running${ask.length?`, and ${ask.length} ${ask.length===1?'needs':'need'} your approval`:''}.</p></div>
  ${ask.map(b=>`<div class="ask row"><div class="grow"><b>${esc(b.name)}</b> wants to use <b>port 22 (SSH)</b> to ${esc(b.ask)}</div><button class="main" data-a="open" data-id="${b.id}">Review</button></div>`).join('')}
- <div style="overflow:auto"><table class="dash"><tr><th>Name</th><th>CPU</th><th>RAM</th><th>Tokens today</th><th></th></tr>${boxes.slice().sort((x,y)=>y.on-x.on).map(b=>`<tr class="${b.on?'':'off'}"><td><button class="name" data-a="open" data-id="${b.id}"><span class="dot ${b.on?'on':''}"></span>${esc(b.name)}</button></td>
+ <div style="overflow:auto"><table class="dash"><tr><th>Name</th><th>CPU</th><th>RAM</th><th>Tokens today</th><th></th></tr>${boxes.slice().sort((x,y)=>y.on-x.on).map(b=>`<tr class="${b.on?'':'off'}"><td><button class="name" data-a="open" data-id="${b.id}">${carton(state(b),24)}<span>${esc(b.name)}${win(b)}</span></button></td>
   <td>${b.on?meter('c'+b.id,b.cpu+'%',b.cpu):full(b)?'Limit reached':'Stopped'}</td><td>${b.on?meter('r'+b.id,b.ram+' / '+b.max+' GB',100*b.ram/b.max):''}</td><td>${b.tok[0]?k(b.tok[0]):'–'}</td><td><button data-a="toggle" data-id="${b.id}" ${full(b)?'disabled':''}>${b.on?'Stop':'Start'}</button></td></tr>`).join('')}</table></div>`;
 }
 setInterval(()=>{
  for(const b of boxes){if(b.on){b.cpu=Math.round(Math.min(95,Math.max(1,b.cpu+Math.random()*14-7)));b.ram=+Math.min(b.max*.95,Math.max(.8,b.ram+Math.random()*.2-.1)).toFixed(1);}
-  const set=(i,p,t)=>{if($(i)){$(i).style.width=p+'%';$(i+'t').textContent=t;}};
+  const set=(i,p,t)=>{if($(i)){$(i).innerHTML=bars(p);$(i+'t').textContent=t;}};
   set('c'+b.id,b.cpu,b.cpu+'%');set('r'+b.id,100*b.ram/b.max,b.ram+' / '+b.max+' GB');
   if(view==='box'&&b.id===cur&&$('bc')){$('bc').textContent=b.cpu+'%';$('br').textContent=b.ram+' / '+b.max+' GB';}}
 },1500);
@@ -198,11 +247,13 @@ document.addEventListener('click',e=>{
  draw();
 });
 $('dnew').addEventListener('close',()=>{const n=$('nname').value.trim();if($('dnew').returnValue!=='ok'||!n)return;
- const pk=$('npkg').checked;cur=next++;view='box';
- boxes.push({id:cur,name:n,on:true,cpu:3,cpus:+$('ncpu').value,ram:1.1,max:+$('nram').value,disk:.2,tok:[0,0,0],nets:[],ports:[443],ask:'',inbox:[],outbox:[],term:'Throwbox is ready. Permission prompts are off inside this box.\n'});
- run(`new "${n}" --cpus ${$('ncpu').value} --ram ${$('nram').value}${pk?' --allow-packages':''}`);draw();});
+ const pk=$('npkg').checked,start=$('nstart').value.trim(),win=$('nwin').value.trim();cur=next++;view='box';
+ boxes.push({id:cur,name:n,on:true,cpu:3,cpus:+$('ncpu').value,ram:1.1,max:+$('nram').value,disk:.2,tok:[0,0,0],nets:[],ports:[443],ask:'',inbox:[],outbox:[],win,won:false,
+  term:'Throwbox is ready. Permission prompts are off inside this box.\n'+(start?`\n> ${start}\n`:'')+(win?`\n> /goal ${win}\n\n● Working until the goal is met…\n`:'')});
+ if(win)setTimeout(wonGame,5000,cur);
+ run(`new "${n}" --cpus ${$('ncpu').value} --ram ${$('nram').value}${start?' --start "…"':''}${win?' --win "…"':''}${pk?' --allow-packages':''}`);draw();});
 $('ddel').addEventListener('close',()=>{if($('ddel').returnValue!=='ok')return;const b=box();
- run(`delete ${q(b)}${$('dkeep').checked?' --keep-outbox':''}`);boxes=boxes.filter(x=>x!==b);cur=boxes[0]?.id;draw();});
+ run(`delete ${q(b)}${$('dkeep').checked?' --keep-outbox':''}`);boxes=boxes.filter(x=>x!==b);cur=boxes[0]?.id;draw();throwAway(b.name,$('dkeep').checked);});
 document.addEventListener('submit',e=>{
  if(e.target.id==='say'){e.preventDefault();const m=$('msg').value.trim();if(!m)return;box().term+=`\n> ${m}\n\n● (Mockup: Claude would answer here.)\n`;draw();$('msg').focus();}
  if(e.target.id==='addnet'){e.preventDefault();const n=$('netname').value.trim().toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');if(n&&!nets.includes(n)){nets.push(n);run('net new '+n);draw();}}
@@ -213,6 +264,12 @@ document.addEventListener('change',e=>{
 if(e.target.dataset.net)link(box(),e.target.dataset.net,e.target.checked);});
 document.addEventListener('dragover',e=>{e.preventDefault();$('drop')?.classList.toggle('over',!!e.target.closest?.('#drop'));});
 document.addEventListener('drop',e=>{e.preventDefault();if(!e.target.closest?.('#drop'))return $('drop')?.classList.remove('over');box().inbox.push(...[...e.dataTransfer.files].map(f=>f.name));draw();});
+// Keys: n = new box, d/m/u = pages, 1-9 = boxes.
+document.addEventListener('keydown',e=>{
+ if(e.ctrlKey||e.altKey||e.metaKey||e.target.matches('input,textarea')||document.querySelector('dialog[open]'))return;
+ const t=e.key==='n'?'[data-a=new]':{d:'[data-v=dash]',m:'[data-v=map]',u:'[data-v=usage]'}[e.key]||(/^[1-9]$/.test(e.key)?`[data-id="${boxes[e.key-1]?.id}"]`:'');
+ if(t){e.preventDefault();$('side').querySelector(t)?.click();}
+});
 let drag=null;
 const pt=e=>{const s=$('svg');return new DOMPoint(e.clientX,e.clientY).matrixTransform(s.getScreenCTM().inverse());};
 document.addEventListener('pointerdown',e=>{const g=e.target.closest('[data-drag]');if(g){drag=+g.dataset.drag;e.preventDefault();}});

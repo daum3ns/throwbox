@@ -1,4 +1,4 @@
-// Claudbox runs Claude Code in disposable virtual machines.
+// Throwbox runs Claude Code in disposable virtual machines.
 package main
 
 import (
@@ -10,11 +10,11 @@ import (
 // version is set by the Makefile.
 var version = "dev"
 
-const usage = `Claudbox runs Claude Code in disposable virtual machines.
+const usage = `Throwbox runs Claude Code in disposable virtual machines.
 
 Usage:
-  claudbox --version    show the version
-  claudbox --help       show this help
+  throwbox --version    show the version
+  throwbox --help       show this help
 `
 
 func main() {
@@ -29,12 +29,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	switch args[0] {
 	case "--version", "version":
-		fmt.Fprintln(stdout, "claudbox", version)
+		fmt.Fprintln(stdout, "throwbox", version)
 		return 0
 	case "--help", "-h", "help":
 		fmt.Fprint(stdout, usage)
 		return 0
 	}
-	fmt.Fprintf(stderr, "claudbox: unknown command %q\n\n%s", args[0], usage)
+	fmt.Fprintf(stderr, "throwbox: unknown command %q\n\n%s", args[0], usage)
 	return 2
 }

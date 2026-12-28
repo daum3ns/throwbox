@@ -1,4 +1,4 @@
-/claudbox
+/throwbox
 *.qcow2
 *.iso
 .env

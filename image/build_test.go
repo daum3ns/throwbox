@@ -46,7 +46,7 @@ func build(t *testing.T, data, sum, serial string) result {
 	cmd := exec.Command("./build.sh")
 	cmd.Env = append(os.Environ(),
 		"PATH="+bin+":"+os.Getenv("PATH"),
-		"CLAUDBOX_DATA="+data, "CLAUDBOX_KVM=/dev/null",
+		"THROWBOX_DATA="+data, "THROWBOX_KVM=/dev/null",
 		"CALLS="+calls, "FAKE_SUM="+sum, "FAKE_SERIAL="+serial)
 	out, err := cmd.CombinedOutput()
 	called, _ := os.ReadFile(calls)
@@ -75,7 +75,7 @@ func wantCleanedUp(t *testing.T, r result) {
 
 func TestBuild(t *testing.T) {
 	data := t.TempDir()
-	r := build(t, data, goodSum(), "CLAUDBOX_BUILD_OK")
+	r := build(t, data, goodSum(), "THROWBOX_BUILD_OK")
 	if r.err != nil {
 		t.Fatalf("%v\n%s", r.err, r.output)
 	}
@@ -88,13 +88,13 @@ func TestBuild(t *testing.T) {
 	wantCleanedUp(t, r)
 
 	// A second build must not download Debian again.
-	if r := build(t, data, goodSum(), "CLAUDBOX_BUILD_OK"); r.err != nil || r.calls != "vm" {
+	if r := build(t, data, goodSum(), "THROWBOX_BUILD_OK"); r.err != nil || r.calls != "vm" {
 		t.Errorf("second build: err = %v, calls = %q", r.err, r.calls)
 	}
 }
 
 func TestWrongChecksumNeverStartsVM(t *testing.T) {
-	r := build(t, t.TempDir(), strings.Repeat("0", 128), "CLAUDBOX_BUILD_OK")
+	r := build(t, t.TempDir(), strings.Repeat("0", 128), "THROWBOX_BUILD_OK")
 	wantNoImage(t, r, "checksum of the Debian image is wrong")
 	if r.calls != "download" {
 		t.Errorf("calls = %q, want only the download", r.calls)

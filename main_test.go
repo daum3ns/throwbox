@@ -15,7 +15,7 @@ func TestRun(t *testing.T) {
 		stderr string
 	}{
 		{"no arguments", nil, 0, "Usage:", ""},
-		{"version", []string{"--version"}, 0, "claudbox dev", ""},
+		{"version", []string{"--version"}, 0, "throwbox dev", ""},
 		{"help", []string{"--help"}, 0, "Usage:", ""},
 		{"unknown command", []string{"nope"}, 2, "", `unknown command "nope"`},
 	}

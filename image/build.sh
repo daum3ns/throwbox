@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Builds the base image that every claudbox is a thin copy of.
+# Builds the base image that every throwbox is a thin copy of.
 #
 # 1. Downloads the official Debian 13 cloud image and compares its checksum.
 # 2. Starts it in a temporary VM, where provision.sh installs the tools.
 # 3. Keeps the result only if every step worked.
 #
-# Runs as a normal user. Result: ~/.local/share/claudbox/base.qcow2
+# Runs as a normal user. Result: ~/.local/share/throwbox/base.qcow2
 set -euo pipefail
 
 here=$(dirname "$(readlink -f "$0")")
-data=${CLAUDBOX_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/claudbox}
-kvm=${CLAUDBOX_KVM:-/dev/kvm}    # changed only by the tests
+data=${THROWBOX_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/throwbox}
+kvm=${THROWBOX_KVM:-/dev/kvm}    # changed only by the tests
 url=https://cloud.debian.org/images/cloud/trixie/latest
 debian=debian-13-genericcloud-amd64.qcow2
 log=$data/build.log          # output of provision.sh
@@ -45,7 +45,7 @@ qemu-img convert -O qcow2 "$data/$debian" "$work/disk.qcow2"
 qemu-img resize -q "$work/disk.qcow2" 40G    # upper limit, grows as needed
 
 cp "$here/provision.sh" "$here/packages.txt" "$work/"
-echo "instance-id: claudbox-build" > "$work/meta-data"
+echo "instance-id: throwbox-build" > "$work/meta-data"
 cat > "$work/user-data" <<'END'
 #cloud-config
 users: []
@@ -70,7 +70,7 @@ timeout --foreground 30m qemu-system-x86_64 \
     -nic user,model=virtio-net-pci \
     -device virtio-rng-pci \
     < /dev/null | tee "$log" || fail "the VM stopped with an error, see $log"
-grep -q CLAUDBOX_BUILD_OK "$log" || fail "installing the tools failed, see $log and $boot_log"
+grep -q THROWBOX_BUILD_OK "$log" || fail "installing the tools failed, see $log and $boot_log"
 
 echo "== Save the image"
 # Existing boxes need the image they were made from, so never overwrite one.

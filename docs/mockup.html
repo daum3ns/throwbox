@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
-<title>Claudbox mockup</title>
+<title>Throwbox mockup</title>
 <style>
 :root{color-scheme:light dark;
  --bg:light-dark(#fff,#17191c);--side:light-dark(#f1f2f0,#1f2226);--ink:light-dark(#1a1c1e,#eceeea);
@@ -79,10 +79,10 @@ footer code{flex:1;font-family:"JetBrains Mono","Noto Sans Mono",monospace;overf
 <body>
 <aside id="side"></aside>
 <main id="main"></main>
-<footer><span class="dim">Last command</span><code id="cmd">claudbox stats --json</code><span class="dim">Mockup, sample data</span></footer>
+<footer><span class="dim">Last command</span><code id="cmd">throwbox stats --json</code><span class="dim">Mockup, sample data</span></footer>
 
 <dialog id="dnew"><form method="dialog">
- <h1>New claudbox</h1>
+ <h1>New throwbox</h1>
  <label>Name<input id="nname" required maxlength="40" placeholder="my fun project" autocomplete="off"></label>
  <div class="row"><label class="grow">CPU threads<input id="ncpu" type="number" value="4" min="1" max="24"></label><label class="grow">RAM in GB<input id="nram" type="number" value="4" min="1" max="48"></label></div>
  <label>Extra instructions for Claude (optional)<textarea id="nprompt" rows="2"></textarea></label>
@@ -112,7 +112,7 @@ let boxes=[
  {id:4,name:'compiler test',on:false,cpu:0,cpus:8,ram:0,max:8,disk:5.2,tok:[0,120,970],nets:[],ports:[443],ask:'',inbox:[],outbox:[],term:'● Build finished.\n'}];
 const full=b=>!!b.limit&&b.tok[0]>=b.limit;
 const box=()=>boxes.find(b=>b.id===cur);
-const run=c=>$('cmd').textContent='claudbox '+c;
+const run=c=>$('cmd').textContent='throwbox '+c;
 const q=b=>'"'+b.name+'"';
 const k=n=>n>=1000?(n/1000).toFixed(2)+' M':n+' k';
 const share=b=>Math.round(100*b.tok[1]/(boxes.reduce((s,x)=>s+x.tok[1],0)||1));
@@ -121,11 +121,11 @@ const ico=d=>`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="$
 const ICON={dash:ico('M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z'),map:ico('M6 2h4v4H6zM1 10h4v4H1zM11 10h4v4h-4zM8 6v2M3 10V8h10v2'),usage:ico('M2 14V9M6 14V4M10 14V7M14 14V2')};
 function side(){
  const nav=(v,t)=>`<button class="item" data-a="view" data-v="${v}" aria-current="${view===v}">${ICON[v]}<span>${t}</span></button>`;
- $('side').innerHTML='<b class="logo">Claudbox</b><button class="main" data-a="new">New claudbox</button>'+nav('dash','Dashboard')+nav('map','Network')+nav('usage','Usage')+'<h2 class="lab">Your boxes</h2>'+
+ $('side').innerHTML='<b class="logo">Throwbox</b><button class="main" data-a="new">New throwbox</button>'+nav('dash','Dashboard')+nav('map','Network')+nav('usage','Usage')+'<h2 class="lab">Your boxes</h2>'+
   boxes.map(b=>`<button class="item" data-a="open" data-id="${b.id}" aria-current="${view==='box'&&b.id===cur}"><span class="dot ${b.on?'on':''}" title="${b.on?'Running':'Stopped'}"></span><span>${esc(b.name)}</span>${b.ask?'<span class="badge" title="Waiting for approval">1</span>':''}</button>`).join('');
 }
 function boxView(){
- const b=box(); if(!b)return '<h1>No claudboxes</h1><div>Create one to start working with Claude.</div>';
+ const b=box(); if(!b)return '<h1>No throwboxes</h1><div>Create one to start working with Claude.</div>';
  const files=a=>a.length?'<ul>'+a.map(f=>`<li>${esc(f)}</li>`).join('')+'</ul>':'<div class="dim">Empty</div>';
  return `<div class="row"><div class="grow"><h1>${esc(b.name)}</h1><small>${b.on?'Running':full(b)?'Stopped: daily limit reached':'Stopped'}</small></div>
   <button data-a="toggle" ${full(b)?'disabled title="Raise the limit to start again"':''}>${b.on?'Stop':'Start'}</button><button class="bad" data-a="del">Delete</button></div>
@@ -194,12 +194,12 @@ document.addEventListener('click',e=>{
  if(a==='folder')return;
  if(a==='cut')return link(boxes.find(x=>x.id===+t.dataset.id),t.dataset.net,false);
  if(a==='del'){$('dtitle').textContent=`Delete ${b.name}?`;$('dkeep').checked=b.outbox.length>0;$('dkeep').disabled=!b.outbox.length;
-  $('dinfo').textContent=b.outbox.length?`${b.outbox.length} file(s) move to ~/claudboxes/_kept/`:'The outbox is empty.';$('ddel').returnValue='';return $('ddel').showModal();}
+  $('dinfo').textContent=b.outbox.length?`${b.outbox.length} file(s) move to ~/throwboxes/_kept/`:'The outbox is empty.';$('ddel').returnValue='';return $('ddel').showModal();}
  draw();
 });
 $('dnew').addEventListener('close',()=>{const n=$('nname').value.trim();if($('dnew').returnValue!=='ok'||!n)return;
  const pk=$('npkg').checked;cur=next++;view='box';
- boxes.push({id:cur,name:n,on:true,cpu:3,cpus:+$('ncpu').value,ram:1.1,max:+$('nram').value,disk:.2,tok:[0,0,0],nets:[],ports:[443],ask:'',inbox:[],outbox:[],term:'Claudbox is ready. Permission prompts are off inside this box.\n'});
+ boxes.push({id:cur,name:n,on:true,cpu:3,cpus:+$('ncpu').value,ram:1.1,max:+$('nram').value,disk:.2,tok:[0,0,0],nets:[],ports:[443],ask:'',inbox:[],outbox:[],term:'Throwbox is ready. Permission prompts are off inside this box.\n'});
  run(`new "${n}" --cpus ${$('ncpu').value} --ram ${$('nram').value}${pk?' --allow-packages':''}`);draw();});
 $('ddel').addEventListener('close',()=>{if($('ddel').returnValue!=='ok')return;const b=box();
  run(`delete ${q(b)}${$('dkeep').checked?' --keep-outbox':''}`);boxes=boxes.filter(x=>x!==b);cur=boxes[0]?.id;draw();});

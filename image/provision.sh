@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs as root inside the temporary VM started by build.sh.
-# Installs all tools and prints CLAUDBOX_BUILD_OK if every step worked.
+# Installs all tools and prints THROWBOX_BUILD_OK if every step worked.
 set -Eeuo pipefail
 trap 'echo "provision.sh: line $LINENO failed: $BASH_COMMAND"' ERR
 
@@ -64,4 +64,4 @@ truncate -s 0 /etc/machine-id    # every box gets its own
 fstrim -a || true
 sync
 
-echo CLAUDBOX_BUILD_OK
+echo THROWBOX_BUILD_OK

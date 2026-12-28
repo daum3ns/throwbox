@@ -1,4 +1,4 @@
-# Debian packages installed in every claudbox, one per line.
+# Debian packages installed in every throwbox, one per line.
 # Claude Code itself is installed by provision.sh.
 
 # Basics

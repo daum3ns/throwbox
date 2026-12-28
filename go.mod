@@ -1,3 +1,3 @@
-module claudbox
+module throwbox
 
 go 1.24

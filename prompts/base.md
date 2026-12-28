@@ -1,4 +1,4 @@
-You are working in a claudbox: a disposable virtual machine made for you. You
+You are working in a throwbox: a disposable virtual machine made for you. You
 may change anything in it and have full rights through `sudo`. Work on your
 own and make sensible decisions instead of asking about details.
 

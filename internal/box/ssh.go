@@ -38,16 +38,27 @@ func quote(s string) string { return `"` + strings.ReplaceAll(s, "%", "%%") + `"
 // shellQuote does the same for a command that SSH runs in a shell.
 func shellQuote(s string) string {
 	s = strings.ReplaceAll(s, "%", "%%")
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	return bashQuote(s)
 }
 
-// Attach opens a terminal in the box, or runs a command there.
-func (b *Box) Attach(args []string) error {
-	if on, err := b.Running(); err != nil {
+// Shell opens a normal shell in the box, or runs a command there.
+func (b *Box) Shell(args []string) error {
+	if err := b.mustRun(); err != nil {
 		return err
-	} else if !on {
-		return fmt.Errorf("%q is not running, start it first", b.Name)
 	}
+	return b.terminal(args...)
+}
+
+func (b *Box) mustRun() error {
+	on, err := b.Running()
+	if err == nil && !on {
+		err = fmt.Errorf("%q is not running, start it first", b.Name)
+	}
+	return err
+}
+
+// terminal connects the user's terminal with a command in the box.
+func (b *Box) terminal(args ...string) error {
 	cmd := b.ssh(args...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	// The box does not know the names of newer terminals, but all of them

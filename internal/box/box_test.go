@@ -34,6 +34,22 @@ esac
 exit 0
 `
 
+// fakeSSH notes its arguments, and its input if there is any.
+const fakeSSH = `#!/bin/sh
+echo "$*" >> "$FAKE/ssh-args"
+case "$*" in *"bash -s"*) cat >> "$FAKE/ssh-input" ;; esac
+`
+
+const fakeSecretTool = `#!/bin/sh
+echo "$*" >> "$FAKE/secret-args"
+[ "$FAIL" = keychain ] && echo "locked" >&2 && exit 1
+case $1 in
+store) cat > "$FAKE/secret" ;;
+lookup) cat "$FAKE/secret" 2> /dev/null ;;
+clear) rm -f "$FAKE/secret" ;;
+esac
+`
+
 // fakeVirtiofsd notes its process ID and runs until somebody stops it.
 const fakeVirtiofsd = `#!/bin/sh
 [ "$FAIL" = virtiofsd ] && echo "no luck" && exit 1
@@ -67,7 +83,8 @@ func setup(t *testing.T) {
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	write(t, filepath.Join(data, "base.qcow2"), "base", 0o600)
 	write(t, filepath.Join(bin, "ssh"), "#!/bin/sh\nexit 255\n", 0o755)
-	write(t, filepath.Join(bin, "ssh"), "#!/bin/sh\nexit 0\n", 0o755)
+	write(t, filepath.Join(bin, "ssh"), fakeSSH, 0o755)
+	write(t, filepath.Join(bin, "secret-tool"), fakeSecretTool, 0o755)
 	write(t, filepath.Join(bin, "virsh"), fakeVirsh, 0o755)
 	write(t, filepath.Join(bin, "virtiofsd"), fakeVirtiofsd, 0o755)
 	t.Setenv("FAKE", t.TempDir())
@@ -411,6 +428,71 @@ func TestSharesEndIfTheVMDoesNotStart(t *testing.T) {
 		}
 		if !gone {
 			t.Errorf("virtiofsd %s still runs", pid)
+		}
+	}
+}
+
+const testToken = "sk-ant-oat01-this_is-only_a-test-token"
+
+func TestToken(t *testing.T) {
+	setup(t)
+	for _, bad := range []string{"", "hello", "sk-ant-api03-this_is_another_kind_of_key", "sk-ant-oat01-short", testToken + "'; rm -rf /"} {
+		if SaveToken(bad) == nil {
+			t.Errorf("accepted %q", bad)
+		}
+	}
+	if _, err := loadToken(); err == nil || !strings.Contains(err.Error(), "throwbox login") {
+		t.Errorf("err = %v, want a hint to log in", err)
+	}
+	if err := SaveToken(" " + testToken + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	if token, err := loadToken(); token != testToken || err != nil {
+		t.Errorf("loadToken = %q, %v", token, err)
+	}
+	if strings.Contains(fake("secret-args"), testToken) {
+		t.Error("the token is visible as an argument")
+	}
+	if err := DeleteToken(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := loadToken(); err == nil {
+		t.Error("the token is still there")
+	}
+	t.Setenv("FAIL", "keychain")
+	if err := SaveToken(testToken); err == nil || !strings.Contains(err.Error(), "locked") {
+		t.Errorf("err = %v, want the message of the keychain", err)
+	}
+}
+
+func TestClaude(t *testing.T) {
+	setup(t)
+	b := create(t, "claude")
+	if err := b.Claude(); err == nil || !strings.Contains(err.Error(), "not running") {
+		t.Errorf("err = %v", err)
+	}
+	if err := b.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Claude(); err == nil || !strings.Contains(err.Error(), "throwbox login") {
+		t.Errorf("err = %v", err)
+	}
+	if err := SaveToken(testToken); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.Claude(); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(fake("ssh-input"), testToken) || !strings.Contains(fake("ssh-input"), "You are working in a throwbox") {
+		t.Error("the box did not get the token and the instructions")
+	}
+	if strings.Contains(fake("ssh-args"), testToken) {
+		t.Error("the token is visible as an argument")
+	}
+	files, _ := filepath.Glob(b.path("*"))
+	for _, file := range files {
+		if data, _ := os.ReadFile(file); strings.Contains(string(data), testToken) {
+			t.Errorf("the token is stored in %s", file)
 		}
 	}
 }

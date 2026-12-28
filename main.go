@@ -10,8 +10,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strconv"
 	"strings"
+	"syscall"
 	"text/tabwriter"
 
 	"throwbox/internal/box"
@@ -23,11 +25,14 @@ var version = "dev"
 const usage = `Throwbox runs Claude Code in disposable virtual machines.
 
 Usage:
+  throwbox login                           store your Claude login, once
+  throwbox logout                          remove it again
   throwbox new NAME [--cpus 4] [--ram 4]   create and start a box
   throwbox list [--json]                   show all boxes
   throwbox start NAME                      switch a box on
   throwbox stop NAME                       shut a box down, its disk stays
-  throwbox attach NAME [COMMAND]           open a terminal in a box
+  throwbox attach NAME                     open Claude in a box
+  throwbox shell NAME [COMMAND]            open a shell in a box
   throwbox delete NAME                     delete a box forever
       --keep-outbox or --drop-outbox       do not ask about the outbox
       --yes                                do not ask for confirmation
@@ -68,6 +73,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = cmdPower(name, args, stdout)
 	case "attach":
 		err = cmdAttach(args)
+	case "shell":
+		err = cmdShell(args)
+	case "login":
+		err = cmdLogin(args, stdin, stdout)
+	case "logout":
+		err = cmdLogout(args, stdout)
 	case "delete":
 		err = cmdDelete(args, stdin, stdout)
 	case "port":
@@ -87,7 +98,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	switch {
 	case err == nil:
 		return 0
-	case errors.As(err, &exit) && args[0] == "attach":
+	case errors.As(err, &exit) && (args[0] == "shell" || args[0] == "attach"):
 		return exit.ExitCode() // the command in the box failed, not throwbox
 	case errors.As(err, &typo):
 		fmt.Fprintf(stderr, "throwbox: %v\nSee \"throwbox --help\".\n", err)
@@ -206,6 +217,18 @@ func cmdPower(action string, args []string, stdout io.Writer) error {
 }
 
 func cmdAttach(args []string) error {
+	names, err := parse(newFlags(), args, 1)
+	if err != nil {
+		return err
+	}
+	b, err := box.Find(names[0])
+	if err != nil {
+		return err
+	}
+	return b.Claude()
+}
+
+func cmdShell(args []string) error {
 	if len(args) == 0 {
 		return usageError{"the name of the box is missing"}
 	}
@@ -213,7 +236,63 @@ func cmdAttach(args []string) error {
 	if err != nil {
 		return err
 	}
-	return b.Attach(args[1:])
+	return b.Shell(args[1:])
+}
+
+func cmdLogin(args []string, stdin io.Reader, stdout io.Writer) error {
+	if _, err := parse(newFlags(), args, 0); err != nil {
+		return err
+	}
+	fmt.Fprint(stdout, `Run "claude setup-token" in another terminal and log in there.
+Paste the token here (it stays invisible) and press Enter: `)
+	token, err := readHidden(stdin)
+	fmt.Fprintln(stdout)
+	if err != nil {
+		return err
+	}
+	if err := box.SaveToken(token); err != nil {
+		return err
+	}
+	fmt.Fprintln(stdout, "Saved in your keychain. All boxes use this login.")
+	return nil
+}
+
+func cmdLogout(args []string, stdout io.Writer) error {
+	if _, err := parse(newFlags(), args, 0); err != nil {
+		return err
+	}
+	if err := box.DeleteToken(); err != nil {
+		return err
+	}
+	fmt.Fprintln(stdout, "Removed from your keychain. The token itself stays valid until you revoke it\nin your Claude account, and running boxes keep it until they stop.")
+	return nil
+}
+
+// readHidden reads one line. In a terminal, it hides what is typed.
+func readHidden(stdin io.Reader) (string, error) {
+	stty := func(option string) error {
+		cmd := exec.Command("stty", option)
+		cmd.Stdin = stdin
+		return cmd.Run()
+	}
+	if file, ok := stdin.(*os.File); ok && stty("-echo") == nil {
+		defer stty("echo")
+		stop := make(chan os.Signal, 1)
+		signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
+		defer signal.Stop(stop)
+		go func() {
+			if _, ok := <-stop; ok {
+				stty("echo") // Ctrl-C must not leave the terminal silent
+				os.Exit(130)
+			}
+		}()
+		stdin = file
+	}
+	line, err := bufio.NewReader(stdin).ReadString('\n')
+	if err != nil && line == "" {
+		return "", errors.New("no token was entered")
+	}
+	return line, nil
 }
 
 func cmdDelete(args []string, stdin io.Reader, stdout io.Writer) error {

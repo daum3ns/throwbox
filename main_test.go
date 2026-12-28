@@ -123,6 +123,9 @@ func TestCommandMistakes(t *testing.T) {
 		{"port close demo 22", 1, "not open"},
 		{"stop demo", 1, "not running"},
 		{"attach demo", 1, "not running"},
+		{"attach demo ls", 2, "unexpected"},
+		{"shell demo", 1, "not running"},
+		{"login", 1, "no token was entered"},
 		{"start nobody", 1, "no box called"},
 	} {
 		var out bytes.Buffer

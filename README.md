@@ -3,8 +3,8 @@
 Run Claude Code in disposable virtual machines, so it can work on its own
 without touching your computer.
 
-**Status:** early development. Boxes can be created and used, and they reach
-the internet. Claude is not logged in yet.
+**Status:** early development. Claude works in its boxes, but there is no graphical
+interface yet.
 
 ## Requirements
 
@@ -12,9 +12,9 @@ A Linux PC with virtualization (KVM) enabled, and these packages:
 
 | System | Command |
 |---|---|
-| Arch | `sudo pacman -S --needed go make qemu-base libvirt dnsmasq iptables virtiofsd libisoburn openssh` |
-| Debian, Ubuntu | `sudo apt install golang-go make qemu-system-x86 qemu-utils libvirt-daemon-system libvirt-clients dnsmasq-base virtiofsd xorriso openssh-client` |
-| Fedora | `sudo dnf install golang make qemu-kvm qemu-img libvirt virtiofsd xorriso openssh-clients` |
+| Arch | `sudo pacman -S --needed go make qemu-base libvirt dnsmasq iptables virtiofsd libisoburn openssh libsecret` |
+| Debian, Ubuntu | `sudo apt install golang-go make qemu-system-x86 qemu-utils libvirt-daemon-system libvirt-clients dnsmasq-base virtiofsd xorriso openssh-client libsecret-tools` |
+| Fedora | `sudo dnf install golang make qemu-kvm qemu-img libvirt virtiofsd xorriso openssh-clients libsecret` |
 
 Go must be version 1.24 or newer. Then start libvirt, and allow your user to
 use it:
@@ -46,13 +46,31 @@ So far Throwbox is only tested on Arch Linux.
 `tbox` is a short name for `throwbox`. `sudo make uninstall` removes the program
 again.
 
+## Login
+
+Throwbox uses your Claude subscription. Create a token for it, and store it in
+the keychain of your desktop:
+
+    claude setup-token
+    throwbox login
+
+A box gets the token when you open Claude in it, and keeps it only in memory.
+Claude can read it there, though. If you ever suspect that it leaked, revoke it
+in your Claude account; deleting the box is not enough. `throwbox logout`
+removes it from the keychain.
+
 ## Boxes
 
     throwbox new "my fun project"
     throwbox list
-    throwbox attach "my fun project"
+    throwbox attach "my fun project"    # Claude
+    throwbox shell "my fun project"     # a normal shell
     throwbox stop "my fun project"
     throwbox delete "my fun project"
+
+Claude works without permission prompts, because the box is its fence. Leave it
+with Ctrl-b and then d, or just close the terminal: it keeps working, and
+`attach` shows it again. After a restart, it continues its last conversation.
 
 Each box is a folder in `~/throwboxes`. Use two of its subfolders to exchange
 files. They are shared live, so changes show up on the other side at once:
@@ -97,8 +115,9 @@ flowchart LR
   the box can change it.
 - **Always blocked:** your computer, your home network, other boxes, and IPv6.
   Opening a port does not change that.
-- **`throwbox attach`** does not use the network. It runs over vsock, a direct
-  line between a virtual machine and its host, so it works without any open port.
+- **`throwbox attach`** and `shell` do not use the network. They run over vsock,
+  a direct line between a virtual machine and its host, so they work without any
+  open port.
 
 The filter knows ports, not websites. **A box can send everything inside it to
 any server on the internet**, so do not give it files that must stay secret.

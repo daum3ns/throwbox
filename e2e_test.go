@@ -46,7 +46,7 @@ func TestE2E(t *testing.T) {
 	if out := must("list"); !strings.Contains(out, "running") {
 		t.Errorf("list: %s", out)
 	}
-	inside := func(command string) string { t.Helper(); return must("attach", name, command) }
+	inside := func(command string) string { t.Helper(); return must("shell", name, command) }
 	for command, want := range map[string]string{
 		"id -un":                         "claude",
 		"sudo id -un":                    "root",
@@ -63,7 +63,7 @@ func TestE2E(t *testing.T) {
 			t.Errorf("%s = %q, want %q", command, got, want)
 		}
 	}
-	if out, err := tbox("attach", name, "exit 7"); err == nil || err.(*exec.ExitError).ExitCode() != 7 {
+	if out, err := tbox("shell", name, "exit 7"); err == nil || err.(*exec.ExitError).ExitCode() != 7 {
 		t.Errorf("exit code of a command is lost: %v %s", err, out)
 	}
 	if _, err := tbox("start", name); err == nil {
@@ -145,16 +145,72 @@ func TestE2E(t *testing.T) {
 		t.Errorf("the box changed the inbox: %q", got)
 	}
 
+	// Claude gets the token and its instructions, and keeps working after the
+	// terminal is closed. A small program plays Claude, and another one the
+	// keychain, so this needs no login.
+	const token = "sk-ant-oat01-this_is-only_a-test-token"
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "secret-tool"), []byte("#!/bin/sh\necho "+token+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	inside(`printf '%s\n' '#!/bin/bash' 'echo "$CLAUDE_CODE_OAUTH_TOKEN $PWD $*" > ~/outbox/claude; exec sleep 600' |
+		sudo tee /usr/local/bin/claude > /dev/null; sudo chmod 755 /usr/local/bin/claude`)
+	attach := func() string {
+		t.Helper()
+		os.Remove(folder("outbox", "claude"))
+		terminal := exec.Command("script", "-qec", "./throwbox attach '"+name+"'", "/dev/null")
+		if err := terminal.Start(); err != nil {
+			t.Fatal(err)
+		}
+		for range 60 {
+			if data, _ := os.ReadFile(folder("outbox", "claude")); len(data) > 0 {
+				terminal.Process.Kill() // like closing the window
+				terminal.Wait()
+				return strings.TrimSpace(string(data))
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		terminal.Process.Kill()
+		terminal.Wait()
+		t.Error("Claude did not start")
+		return ""
+	}
+	want := token + " /home/claude/work --dangerously-skip-permissions --append-system-prompt-file /run/throwbox/prompt.md"
+	if got := attach(); got != want {
+		t.Errorf("Claude started with %q, want %q", got, want)
+	}
+	for command, want := range map[string]string{
+		"tmux list-panes -t claude -F '#{pane_current_command}'": "sleep",
+		"ps -eo args | grep -c '[o]at01' || true":                "0",
+		"findmnt -no FSTYPE -T /run/throwbox/token":              "tmpfs",
+		"stat -c '%a %U' /run/throwbox/token":                    "600 claude",
+		"grep -c 'You are working in' /run/throwbox/prompt.md":   "1",
+		// Only where the stand-in for Claude wrote it on purpose.
+		"sync; sudo grep -rlFf /run/throwbox/token /home /etc /var /tmp 2>/dev/null": "/home/claude/outbox/claude",
+	} {
+		if got := inside(command); got != want {
+			t.Errorf("%s = %q, want %q", command, got, want)
+		}
+	}
+
 	// Files and ports survive a restart.
 	inside("echo still here > note && sync")
 	must("stop", name)
 	if out := must("list"); !strings.Contains(out, "stopped") {
 		t.Errorf("list: %s", out)
 	}
-	if out, err := tbox("attach", name, "true"); err == nil {
+	if out, err := tbox("shell", name, "true"); err == nil {
 		t.Errorf("attached to a stopped box: %s", out)
 	}
 	must("start", name)
+	if got := inside("ls /run/throwbox 2>&1 || true"); !strings.Contains(got, "No such file") {
+		t.Errorf("the token survived a restart: %s", got)
+	}
+	inside("mkdir -p .claude/projects/-home-claude-work && touch .claude/projects/-home-claude-work/1.jsonl")
+	if got := attach(); !strings.HasSuffix(got, " --continue") {
+		t.Errorf("Claude does not continue its conversation: %q", got)
+	}
 	shared()
 	if got := inside("cat note"); got != "still here" {
 		t.Errorf("note = %q", got)

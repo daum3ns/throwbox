@@ -4,6 +4,7 @@
 # Basics
 openssh-server
 sudo
+tmux
 less
 nano
 unzip

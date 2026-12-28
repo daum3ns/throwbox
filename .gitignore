@@ -1,0 +1,4 @@
+/claudbox
+*.qcow2
+*.iso
+.env

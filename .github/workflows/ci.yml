@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Read-only, and no secrets are used anywhere.
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+      - run: make check
+      - run: make test
+      - run: make
+
+  # The steps from the README, on a clean system.
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: archlinux:latest
+            packages: pacman -Syu --noconfirm go make git
+          - system: debian:13
+            packages: apt-get update && apt-get install -y golang-go make git ca-certificates
+          - system: fedora:latest
+            packages: dnf install -y golang make git
+    container: ${{ matrix.system }}
+    steps:
+      - run: ${{ matrix.packages }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The container's user does not own the checked-out files.
+      - run: git config --global --add safe.directory "$PWD"
+      - run: make
+      - run: make install
+      - run: throwbox --version && tbox --version
+      - run: make uninstall
+      - run: test ! -e /usr/local/bin/throwbox && test ! -e /usr/local/bin/tbox

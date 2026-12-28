@@ -18,6 +18,18 @@ You need a Linux PC with KVM, Go 1.24 or newer, and make.
 
 `sudo make uninstall` removes the program again.
 
+## Base image
+
+    make image
+
+This downloads Debian 13, installs the tools from `image/packages.txt` and
+Claude Code in a temporary VM, and saves the result in
+`~/.local/share/claudbox/`. It needs QEMU and xorriso. On Arch:
+
+    sudo pacman -S qemu-base libisoburn
+
+Add your own Debian packages to `image/packages.txt`.
+
 ## Development
 
     make test     run the tests

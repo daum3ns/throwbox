@@ -14,7 +14,8 @@ html,body{height:100%}
 body{margin:0;display:grid;grid-template:minmax(0,1fr) auto/250px minmax(0,1fr);background:var(--bg);color:var(--ink);font:15px/1.45 "Noto Sans","Segoe UI",system-ui,sans-serif}
 button,input,textarea{font:inherit;color:inherit}
 button{padding:7px 13px;border:1px solid var(--line);border-radius:7px;background:var(--bg);cursor:pointer}
-button:hover{border-color:var(--acc)}
+button:disabled{opacity:.5;cursor:default}
+button:hover:enabled{border-color:var(--acc)}
 button.main{background:var(--acc);border-color:var(--acc);color:var(--accink);font-weight:600}
 button.bad{color:var(--bad)}
 :focus-visible{outline:2px solid var(--acc);outline-offset:2px}
@@ -102,13 +103,14 @@ const $=i=>document.getElementById(i);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 let nets=['lab'], view='dash', cur=1, next=5;
 let boxes=[
- {id:1,name:'my fun project',on:true,cpu:38,cpus:4,ram:2.1,max:4,disk:3.4,tok:[182,640,1210],nets:['lab'],ports:[443],ask:'github.com',
+ {id:1,name:'my fun project',on:true,cpu:38,cpus:4,ram:2.1,max:4,disk:3.4,tok:[182,640,1210],nets:['lab'],ports:[443],limit:250,ask:'github.com',
   inbox:['idea.md','sketch.png'],outbox:['summary.md','game.zip'],
   term:'> Read idea.md and build a first version of the game.\n\n● Read(inbox/idea.md)\n● Write(game/main.py)\n● Bash(pytest -q)\n  6 passed\n\n● Bash(git clone git@github.com:example/sprites.git)\n  Waiting for your approval…\n'},
  {id:2,name:'api server',on:true,cpu:6,cpus:4,ram:1.4,max:4,disk:2.8,tok:[45,310,310],nets:['lab'],ports:[443,22],ask:'',
   inbox:['openapi.yaml'],outbox:['api-server.tar.gz'],term:'> Build the API from openapi.yaml and start it on port 8080.\n\n● The server is running. Other boxes in "lab" can reach it at\n  http://api-server.box:8080\n'},
  {id:3,name:'csv cleanup',on:false,cpu:0,cpus:4,ram:0,max:4,disk:1.1,tok:[0,88,88],nets:[],ports:[443],ask:'',inbox:['raw.csv'],outbox:['clean.csv','summary.md'],term:'● Done. The result is in outbox/clean.csv.\n'},
  {id:4,name:'compiler test',on:false,cpu:0,cpus:8,ram:0,max:8,disk:5.2,tok:[0,120,970],nets:[],ports:[443],ask:'',inbox:[],outbox:[],term:'● Build finished.\n'}];
+const full=b=>!!b.limit&&b.tok[0]>=b.limit;
 const box=()=>boxes.find(b=>b.id===cur);
 const run=c=>$('cmd').textContent='claudbox '+c;
 const q=b=>'"'+b.name+'"';
@@ -125,13 +127,15 @@ function side(){
 function boxView(){
  const b=box(); if(!b)return '<h1>No claudboxes</h1><div>Create one to start working with Claude.</div>';
  const files=a=>a.length?'<ul>'+a.map(f=>`<li>${esc(f)}</li>`).join('')+'</ul>':'<div class="dim">Empty</div>';
- return `<div class="row"><div class="grow"><h1>${esc(b.name)}</h1><small>${b.on?'Running':'Stopped'}</small></div>
-  <button data-a="toggle">${b.on?'Stop':'Start'}</button><button class="bad" data-a="del">Delete</button></div>
+ return `<div class="row"><div class="grow"><h1>${esc(b.name)}</h1><small>${b.on?'Running':full(b)?'Stopped: daily limit reached':'Stopped'}</small></div>
+  <button data-a="toggle" ${full(b)?'disabled title="Raise the limit to start again"':''}>${b.on?'Stop':'Start'}</button><button class="bad" data-a="del">Delete</button></div>
  ${b.ask?`<div class="ask"><b>Claude wants to use port 22 (SSH) to ${esc(b.ask)}</b><div class="dim">Without an answer, it is denied after 60 seconds.</div><div class="row" style="margin-top:9px">
   <button class="main" data-a="ok" data-v="once">Allow once</button><button data-a="ok" data-v="box">Always for this box</button><button data-a="ok" data-v="all">Always for all boxes</button><button class="bad" data-a="deny">Deny</button></div></div>`:''}
- <div class="work"><div class="term"><pre id="out">${esc(b.term)}</pre>${b.on?'<form id="say"><span>&gt;</span><input id="msg" aria-label="Prompt for Claude" placeholder="Tell Claude what to do" autocomplete="off"></form>':'<form><button type="button" data-a="toggle" style="color:#1a1c1e;background:#dfe3e0">Start to continue this conversation</button></form>'}</div>
+ <div class="work"><div class="term"><pre id="out">${esc(b.term)}</pre>${b.on?'<form id="say"><span>&gt;</span><input id="msg" aria-label="Prompt for Claude" placeholder="Tell Claude what to do" autocomplete="off"></form>':`<form><button type="button" data-a="toggle" ${full(b)?'disabled':''} style="color:#1a1c1e;background:#dfe3e0">${full(b)?'Raise the daily limit to continue':'Start to continue this conversation'}</button></form>`}</div>
  <div class="files"><div class="drop in" id="drop"><h2>Inbox</h2>${files(b.inbox)}<small>Drop files here. Claude can only read them.</small></div>
   <div class="drop"><h2>Outbox</h2>${files(b.outbox)}<button data-a="folder">Open folder</button></div>
+  <div class="drop"><h2>Daily limit</h2><label class="row"><input id="limit" type="number" min="0" step="50" value="${b.limit||''}" placeholder="off" style="width:90px;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:var(--bg)"> thousand tokens</label>
+   ${b.limit?`<div class="bar" style="margin:9px 0 5px"><i style="width:${Math.min(100,100*b.tok[0]/b.limit)}%"></i></div>`:''}<small>${b.limit?`${Math.round(100*b.tok[0]/b.limit)}% used. `:''}At the limit, Claude saves its work and the box shuts down.</small></div>
   <div class="drop"><h2>Networks</h2>${nets.map(n=>`<label class="chk"><input type="checkbox" data-net="${esc(n)}" ${b.nets.includes(n)?'checked':''}>${esc(n)}</label>`).join('')||'<div class="dim">None yet</div>'}</div></div></div>
  <div class="stats"><div><small>Tokens today</small><b>${k(b.tok[0])}</b></div><div><small>Last 7 days</small><b>${k(b.tok[1])}</b></div><div><small>Share of all boxes</small><b>${share(b)}%</b></div><div><small>CPU</small><b id="bc">${b.cpu}%</b></div><div><small>RAM</small><b id="br">${b.ram} / ${b.max} GB</b></div><div><small>Disk</small><b>${b.disk} GB</b></div></div>`;
 }
@@ -146,7 +150,7 @@ function dashView(){
  return `<div class="hello"><h1>gm alex</h1><p>There ${are(on,'box','boxes')} running${ask.length?`, and ${ask.length} ${ask.length===1?'needs':'need'} your approval`:''}.</p></div>
  ${ask.map(b=>`<div class="ask row"><div class="grow"><b>${esc(b.name)}</b> wants to use <b>port 22 (SSH)</b> to ${esc(b.ask)}</div><button class="main" data-a="open" data-id="${b.id}">Review</button></div>`).join('')}
  <div style="overflow:auto"><table class="dash"><tr><th>Name</th><th>CPU</th><th>RAM</th><th>Tokens today</th><th></th></tr>${boxes.slice().sort((x,y)=>y.on-x.on).map(b=>`<tr class="${b.on?'':'off'}"><td><button class="name" data-a="open" data-id="${b.id}"><span class="dot ${b.on?'on':''}"></span>${esc(b.name)}</button></td>
-  <td>${b.on?meter('c'+b.id,b.cpu+'%',b.cpu):'Stopped'}</td><td>${b.on?meter('r'+b.id,b.ram+' / '+b.max+' GB',100*b.ram/b.max):''}</td><td>${b.tok[0]?k(b.tok[0]):'–'}</td><td><button data-a="toggle" data-id="${b.id}">${b.on?'Stop':'Start'}</button></td></tr>`).join('')}</table></div>`;
+  <td>${b.on?meter('c'+b.id,b.cpu+'%',b.cpu):full(b)?'Limit reached':'Stopped'}</td><td>${b.on?meter('r'+b.id,b.ram+' / '+b.max+' GB',100*b.ram/b.max):''}</td><td>${b.tok[0]?k(b.tok[0]):'–'}</td><td><button data-a="toggle" data-id="${b.id}" ${full(b)?'disabled':''}>${b.on?'Stop':'Start'}</button></td></tr>`).join('')}</table></div>`;
 }
 setInterval(()=>{
  for(const b of boxes){if(b.on){b.cpu=Math.round(Math.min(95,Math.max(1,b.cpu+Math.random()*14-7)));b.ram=+Math.min(b.max*.95,Math.max(.8,b.ram+Math.random()*.2-.1)).toFixed(1);}
@@ -203,7 +207,10 @@ document.addEventListener('submit',e=>{
  if(e.target.id==='say'){e.preventDefault();const m=$('msg').value.trim();if(!m)return;box().term+=`\n> ${m}\n\n● (Mockup: Claude would answer here.)\n`;draw();$('msg').focus();}
  if(e.target.id==='addnet'){e.preventDefault();const n=$('netname').value.trim().toLowerCase().replace(/[^a-z0-9]+/g,'-').replace(/^-|-$/g,'');if(n&&!nets.includes(n)){nets.push(n);run('net new '+n);draw();}}
 });
-document.addEventListener('change',e=>{if(e.target.dataset.net)link(box(),e.target.dataset.net,e.target.checked);});
+document.addEventListener('change',e=>{
+ if(e.target.id==='limit'){const b=box();b.limit=+e.target.value||0;run(`limit ${q(b)} ${b.limit?b.limit+'k':'off'}`);
+  if(b.on&&full(b)){b.on=false;b.cpu=b.ram=0;b.ask='';b.term+='\n● Daily limit reached. Saving the work…\n  Committed all changes and wrote outbox/summary.md\n  Box shut down.\n';}return draw();}
+if(e.target.dataset.net)link(box(),e.target.dataset.net,e.target.checked);});
 document.addEventListener('dragover',e=>{e.preventDefault();$('drop')?.classList.toggle('over',!!e.target.closest?.('#drop'));});
 document.addEventListener('drop',e=>{e.preventDefault();if(!e.target.closest?.('#drop'))return $('drop')?.classList.remove('over');box().inbox.push(...[...e.dataTransfer.files].map(f=>f.name));draw();});
 let drag=null;

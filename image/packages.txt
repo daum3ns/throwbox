@@ -1,0 +1,31 @@
+# Debian packages installed in every claudbox, one per line.
+# Claude Code itself is installed by provision.sh.
+
+# Basics
+openssh-server
+sudo
+less
+nano
+unzip
+zip
+
+# Search and data
+jq
+ripgrep
+
+# Version control
+git
+
+# Compilers and build tools
+build-essential
+cmake
+pkg-config
+
+# Python
+python3
+python3-pip
+python3-venv
+
+# Node.js
+nodejs
+npm

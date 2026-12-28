@@ -43,7 +43,9 @@ func shellQuote(s string) string {
 
 // Attach opens a terminal in the box, or runs a command there.
 func (b *Box) Attach(args []string) error {
-	if !b.Running() {
+	if on, err := b.Running(); err != nil {
+		return err
+	} else if !on {
 		return fmt.Errorf("%q is not running, start it first", b.Name)
 	}
 	cmd := b.ssh(args...)

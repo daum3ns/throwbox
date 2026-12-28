@@ -45,6 +45,42 @@ git config --system user.name claude
 git config --system user.email noreply@anthropic.com
 git config --system init.defaultBranch main
 
+echo "== Terminal access from the host"
+# SSH over vsock. systemd can set this up by itself, but checks for vsock before
+# libvirt's virtual hardware is ready.
+cat > /etc/systemd/system/throwbox-ssh.socket <<'END'
+[Unit]
+Description=SSH for the host, over vsock
+
+[Socket]
+ListenStream=vsock::22
+Accept=yes
+
+[Install]
+WantedBy=sockets.target
+END
+cat > /etc/systemd/system/throwbox-ssh@.service <<'END'
+[Unit]
+Description=SSH connection from the host
+
+[Service]
+ExecStart=-/usr/sbin/sshd -i
+StandardInput=socket
+RuntimeDirectory=sshd
+RuntimeDirectoryPreserve=yes
+END
+systemctl enable throwbox-ssh.socket
+mkdir -p /etc/systemd/system-generators
+ln -s /dev/null /etc/systemd/system-generators/systemd-ssh-generator
+
+# The screen in virt-manager opens a shell right away.
+mkdir -p /etc/systemd/system/getty@tty1.service.d
+cat > /etc/systemd/system/getty@tty1.service.d/autologin.conf <<'END'
+[Service]
+ExecStart=
+ExecStart=-/sbin/agetty --autologin claude --noclear %I $TERM
+END
+
 echo "== Check"
 [[ $(sudo -u claude git config user.name) == claude ]]
 modinfo virtiofs > /dev/null                      # shared folders

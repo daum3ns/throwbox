@@ -26,10 +26,16 @@ own and make sensible decisions instead of asking about details.
 
 ## Network
 
-- Internet access goes through a proxy that is already set up. Some ports or
-  websites wait until the user approves them. If a request is denied, do not
-  look for a way around it; go on with something else and mention it.
-- For git, prefer HTTPS addresses.
+- You can reach the internet on TCP port 443, so websites, `apt`, `pip`, `npm`
+  and git over HTTPS work. All other ports are closed at first, and IPv6 is off.
+- The user's computer, home network and other boxes are always blocked.
+- For git, use HTTPS addresses, not `git@...`.
+- A closed port does not answer, so the program hangs until it times out. If you
+  need such a port, first look for a way over HTTPS. If there is none, tell the
+  user which port you need and why, and give them the command to open it:
+  `throwbox port open BOX PORT`. BOX is the output of `hostname`.
+- The rules are set outside this box. Do not try to get around them. Go on with
+  something else until the port is open.
 
 ## Safety
 

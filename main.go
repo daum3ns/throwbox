@@ -31,8 +31,14 @@ Usage:
   throwbox delete NAME                     delete a box forever
       --keep-outbox or --drop-outbox       do not ask about the outbox
       --yes                                do not ask for confirmation
+  throwbox port list NAME [--json]         show the ports a box may use
+  throwbox port open NAME PORT             allow one more, for example 22
+  throwbox port close NAME PORT
   throwbox --version
   throwbox --help
+
+A box reaches the internet only on its open ports, at first 443 for websites.
+Your own PC and home network are always blocked.
 
 Put names with spaces in quotes: throwbox new "my fun project"
 `
@@ -64,6 +70,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = cmdAttach(args)
 	case "delete":
 		err = cmdDelete(args, stdin, stdout)
+	case "port":
+		err = cmdPort(args, stdout)
 	case "vsock": // used by SSH, see internal/box/ssh.go
 		err = cmdVsock(args, stdin, stdout)
 	case "--version", "version":
@@ -104,8 +112,10 @@ func parse(flags *flag.FlagSet, args []string, n int) ([]string, error) {
 		plain, args = append(plain, args[0]), args[1:]
 	}
 	switch {
-	case len(plain) < n:
+	case len(plain) == 0 && n > 0:
 		return nil, usageError{"the name of the box is missing"}
+	case len(plain) < n:
+		return nil, usageError{"the port is missing, for example 22"}
 	case len(plain) > n:
 		return nil, usageError{fmt.Sprintf("unexpected %q (names with spaces need quotes)", plain[n])}
 	}
@@ -144,18 +154,20 @@ func cmdList(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	type item struct {
+		*box.Box
+		Running bool `json:"running"`
+	}
+	items := []item{}
+	for _, b := range boxes {
+		on, err := b.Running()
+		if err != nil {
+			return err
+		}
+		items = append(items, item{b, on})
+	}
 	if *asJSON {
-		type item struct {
-			*box.Box
-			Running bool `json:"running"`
-		}
-		items := []item{}
-		for _, b := range boxes {
-			items = append(items, item{b, b.Running()})
-		}
-		out := json.NewEncoder(stdout)
-		out.SetIndent("", "  ")
-		return out.Encode(items)
+		return printJSON(stdout, items)
 	}
 	if len(boxes) == 0 {
 		fmt.Fprintln(stdout, `No boxes yet. Create one with: throwbox new "my fun project"`)
@@ -163,9 +175,9 @@ func cmdList(args []string, stdout io.Writer) error {
 	}
 	table := tabwriter.NewWriter(stdout, 0, 0, 3, ' ', 0)
 	fmt.Fprintln(table, "NAME\tSTATE\tCPU\tRAM\tCREATED")
-	for _, b := range boxes {
+	for _, b := range items {
 		state := "stopped"
-		if b.Running() {
+		if b.Running {
 			state = "running"
 		}
 		fmt.Fprintf(table, "%s\t%s\t%d\t%d GB\t%s\n", b.Name, state, b.CPUs, b.RAM, b.Created.Format("2006-01-02 15:04"))
@@ -269,4 +281,56 @@ func cmdVsock(args []string, stdin io.Reader, stdout io.Writer) error {
 		return usageError{"vsock needs a number"}
 	}
 	return box.Connect(uint32(cid), stdin, stdout)
+}
+
+func cmdPort(args []string, stdout io.Writer) error {
+	if len(args) == 0 {
+		return usageError{"say what to do: port list, port open or port close"}
+	}
+	action, args := args[0], args[1:]
+	flags, wanted, asJSON := newFlags(), 2, false
+	switch action {
+	case "list":
+		wanted = 1
+		flags.BoolVar(&asJSON, "json", false, "")
+	case "open", "close":
+	default:
+		return usageError{fmt.Sprintf("unknown command \"port %s\"", action)}
+	}
+	names, err := parse(flags, args, wanted)
+	if err != nil {
+		return err
+	}
+	b, err := box.Find(names[0])
+	if err != nil {
+		return err
+	}
+	if action == "list" {
+		if asJSON {
+			return printJSON(stdout, b.Ports)
+		}
+		for _, port := range b.Ports {
+			fmt.Fprintln(stdout, port)
+		}
+		return nil
+	}
+	port, err := strconv.Atoi(names[1])
+	if err != nil {
+		return usageError{fmt.Sprintf("%q is not a port", names[1])}
+	}
+	if action == "open" {
+		err = b.OpenPort(port)
+	} else {
+		err = b.ClosePort(port)
+	}
+	if err == nil {
+		fmt.Fprintf(stdout, "Port %d is %s for %q.\n", port, map[string]string{"open": "open", "close": "closed"}[action], b.Name)
+	}
+	return err
+}
+
+func printJSON(stdout io.Writer, value any) error {
+	out := json.NewEncoder(stdout)
+	out.SetIndent("", "  ")
+	return out.Encode(value)
 }

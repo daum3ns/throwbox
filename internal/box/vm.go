@@ -1,49 +1,178 @@
 package box
 
 import (
-	"encoding/json"
+	"bytes"
+	"encoding/xml"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
-	"strconv"
+	"slices"
 	"strings"
-	"syscall"
+	"text/template"
 	"time"
 )
 
-// qemuArgs describes the virtual machine. It has no network card: the only
-// connection to the outside is vsock.
-func (b *Box) qemuArgs() []string {
-	return []string{
-		"-name", b.ID,
-		"-machine", "q35,accel=kvm", "-cpu", "host",
-		"-smp", strconv.Itoa(b.CPUs), "-m", strconv.Itoa(b.RAM) + "G",
-		// Debian's boot loader needs a graphics card, even an unseen one.
-		"-nodefaults", "-vga", "std", "-display", "none",
-		"-nic", "none",
-		"-drive", "file=" + b.path("disk.qcow2") + ",if=virtio,format=qcow2,discard=unmap",
-		"-drive", "file=" + b.path("seed.iso") + ",if=virtio,format=raw,readonly=on",
-		"-device", "virtio-rng-pci",
-		"-device", fmt.Sprintf("vhost-vsock-pci,guest-cid=%d", b.CID),
-		"-serial", "file:" + b.path("console.log"),
-		"-qmp", "unix:" + b.path("qmp.sock") + ",server=on,wait=off",
-		// If a VM ever breaks out into QEMU, it cannot start programs there.
-		"-sandbox", "on,obsolete=deny,elevateprivileges=deny,spawn=deny,resourcecontrol=deny",
+// libvirt runs the virtual machines and their network. Throwbox describes
+// them in XML and uses libvirt's own command, virsh.
+
+var templates = template.Must(template.New("").Funcs(template.FuncMap{"xml": escape}).Parse(`
+{{define "network"}}
+<network>
+  <name>throwbox</name>
+  <forward mode='nat'/>
+  <bridge name='throwbox0'/>
+  <ip address='10.77.0.1' netmask='255.255.255.0'>
+    <dhcp><range start='10.77.0.10' end='10.77.0.254'/></dhcp>
+  </ip>
+</network>
+{{end}}
+
+{{define "filter"}}
+<filter name='{{.VMName}}' chain='root'>
+  <uuid>{{.UUID}}</uuid>
+  <!-- An address of its own, and name lookups. -->
+  <rule action='accept' direction='inout' priority='100'><arp/></rule>
+  <rule action='accept' direction='out' priority='110'><ip protocol='udp' dstportstart='67'/></rule>
+  <rule action='accept' direction='out' priority='120'><ip dstipaddr='10.77.0.1' protocol='udp' dstportstart='53'/></rule>
+  <rule action='accept' direction='out' priority='120'><ip dstipaddr='10.77.0.1' protocol='tcp' dstportstart='53'/></rule>
+  <!-- Never this PC, the home network or other boxes. -->
+{{- range .Blocked}}
+  <rule action='drop' direction='out' priority='200'><ip dstipaddr='{{.Address}}' dstipmask='{{.Bits}}'/></rule>
+{{- end}}
+  <!-- The open ports. -->
+{{- range .Ports}}
+  <rule action='accept' direction='out' priority='300'><ip protocol='tcp' dstportstart='{{.}}'/></rule>
+{{- end}}
+  <rule action='accept' direction='in' priority='400'><ip/></rule>
+  <!-- Nothing else, and no IPv6. -->
+  <rule action='drop' direction='inout' priority='900'><mac/></rule>
+</filter>
+{{end}}
+
+{{define "vm"}}
+<domain type='kvm'>
+  <name>{{.VMName}}</name>
+  <uuid>{{.UUID}}</uuid>
+  <title>Throwbox: {{xml .Name}}</title>
+  <memory unit='GiB'>{{.RAM}}</memory>
+  <vcpu>{{.CPUs}}</vcpu>
+  <os><type machine='q35'>hvm</type></os>
+  <features><acpi/></features>
+  <cpu mode='host-passthrough'/>
+  <on_reboot>restart</on_reboot>
+  <on_crash>destroy</on_crash>
+  <devices>
+    <disk type='file' device='disk'>
+      <driver name='qemu' type='qcow2' discard='unmap'/>
+      <source file='{{xml (.Path "disk.qcow2")}}'/>
+      <target dev='vda' bus='virtio'/>
+    </disk>
+    <disk type='file' device='disk'>
+      <driver name='qemu' type='raw'/>
+      <source file='{{xml (.Path "seed.iso")}}'/>
+      <target dev='vdb' bus='virtio'/>
+      <readonly/>
+    </disk>
+    <interface type='network'>
+      <source network='throwbox'/>
+      <model type='virtio'/>
+      <port isolated='yes'/>
+      <filterref filter='{{.VMName}}'/>
+    </interface>
+    <vsock model='virtio'><cid auto='no' address='{{.CID}}'/></vsock>
+    <rng model='virtio'><backend model='random'>/dev/urandom</backend></rng>
+    <!-- The screen in virt-manager. Debian's boot loader needs it as well. -->
+    <graphics type='vnc'><listen type='none'/></graphics>
+    <video><model type='vga'/></video>
+    <input type='keyboard' bus='virtio'/>
+  </devices>
+  <!-- Run as the user, who owns the files, instead of a system account. -->
+  <seclabel type='static' model='dac' relabel='no'><label>+{{.UID}}:+{{.GID}}</label></seclabel>
+</domain>
+{{end}}
+`))
+
+func escape(s string) (string, error) {
+	var out bytes.Buffer
+	err := xml.EscapeText(&out, []byte(s))
+	return out.String(), err
+}
+
+type addressRange struct {
+	Address string
+	Bits    int
+}
+
+// Blocked lists the address ranges that do not belong to the internet.
+func (b *Box) Blocked() []addressRange {
+	return []addressRange{
+		{"0.0.0.0", 8}, {"10.0.0.0", 8}, {"100.64.0.0", 10}, {"127.0.0.0", 8}, {"169.254.0.0", 16},
+		{"172.16.0.0", 12}, {"192.168.0.0", 16}, {"224.0.0.0", 3},
 	}
 }
 
-// Running reports whether the VM is on. QEMU holds a lock on its log file, see
-// launch. Linux releases it when the process has really ended, even after a
-// crash, so there is no state that can get outdated.
-func (b *Box) Running() bool {
-	log, err := os.Open(b.path("qemu.log"))
-	if err != nil {
-		return false // never started
+// VMName is the name in libvirt, where other VMs may exist too.
+func (b *Box) VMName() string          { return "throwbox-" + b.ID }
+func (b *Box) Path(name string) string { return b.path(name) }
+func (b *Box) UID() int                { return os.Getuid() }
+func (b *Box) GID() int                { return os.Getgid() }
+
+// virsh runs one libvirt command and returns its output.
+func virsh(args ...string) (string, error) {
+	cmd := exec.Command("virsh", append([]string{"-q", "-c", "qemu:///system"}, args...)...)
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	var out, problem bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &problem
+	err := cmd.Run()
+	if errors.Is(err, exec.ErrNotFound) {
+		return "", errors.New("virsh is missing, please install libvirt")
 	}
-	defer log.Close()
-	return syscall.Flock(int(log.Fd()), syscall.LOCK_SH|syscall.LOCK_NB) != nil
+	if err != nil {
+		return "", fmt.Errorf("libvirt: %s", strings.TrimPrefix(strings.TrimSpace(problem.String()), "error: "))
+	}
+	return strings.TrimSpace(out.String()), nil
+}
+
+// define hands a description to libvirt, for example with "nwfilter-define".
+func (b *Box) define(command, template string) error {
+	file, err := os.CreateTemp("", "throwbox-*.xml")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(file.Name())
+	if err := errors.Join(templates.ExecuteTemplate(file, template, b), file.Close()); err != nil {
+		return err
+	}
+	_, err = virsh(command, file.Name())
+	return err
+}
+
+// lists reports whether a libvirt list contains this entry.
+func lists(entry string, args ...string) (bool, error) {
+	out, err := virsh(args...)
+	return slices.Contains(strings.Fields(out), entry), err
+}
+
+// Running reports whether the VM is on.
+func (b *Box) Running() (bool, error) { return lists(b.UUID, "list", "--uuid") }
+
+// ensureNetwork makes sure the network of all boxes exists and is on.
+func (b *Box) ensureNetwork() error {
+	if active, err := lists("throwbox", "net-list", "--name"); active || err != nil {
+		return err
+	}
+	exists, err := lists("throwbox", "net-list", "--all", "--name")
+	if err != nil {
+		return err
+	}
+	if !exists {
+		if err := b.define("net-define", "network"); err != nil {
+			return err
+		}
+	}
+	_, err = virsh("net-start", "throwbox")
+	return err
 }
 
 // Start switches the box on and waits until it can be used.
@@ -53,53 +182,35 @@ func (b *Box) Start() error {
 		return err
 	}
 	defer unlock()
-	if b.Running() {
+	if on, err := b.Running(); err != nil {
+		return err
+	} else if on {
 		return fmt.Errorf("%q is already running", b.Name)
 	}
-	exited, err := b.launch()
-	if err != nil {
+	if err := b.ensureNetwork(); err != nil {
+		return err
+	}
+	// The filter comes first: libvirt refuses to start a VM without it.
+	if err := b.define("nwfilter-define", "filter"); err != nil {
+		return err
+	}
+	if err := b.define("define", "vm"); err != nil {
+		return err
+	}
+	if _, err := virsh("start", b.UUID); err != nil {
 		return err
 	}
 	for end := time.Now().Add(90 * time.Second); time.Now().Before(end); time.Sleep(300 * time.Millisecond) {
-		select {
-		case <-exited:
-			message, _ := os.ReadFile(b.path("qemu.log"))
-			return fmt.Errorf("the VM stopped while starting: %s", strings.TrimSpace(string(message)))
-		default:
-		}
 		if b.ssh("true").Run() == nil {
 			return nil
 		}
+		if on, err := b.Running(); err != nil {
+			return err
+		} else if !on {
+			return errors.New("the VM stopped while starting")
+		}
 	}
-	return fmt.Errorf("the VM is on but does not answer, see %s", b.path("console.log"))
-}
-
-// launch runs QEMU in the background, where it outlives this program. QEMU's
-// own option for that, -daemonize, does not work together with -sandbox.
-func (b *Box) launch() (exited <-chan struct{}, err error) {
-	log, err := os.Create(b.path("qemu.log"))
-	if err != nil {
-		return nil, err
-	}
-	defer log.Close()
-	// QEMU inherits the lock together with the file.
-	if err := syscall.Flock(int(log.Fd()), syscall.LOCK_EX); err != nil {
-		return nil, err
-	}
-	cmd := exec.Command("qemu-system-x86_64", b.qemuArgs()...)
-	cmd.Stdout, cmd.Stderr = log, log
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // closing the terminal does not stop it
-	if err := cmd.Start(); errors.Is(err, exec.ErrNotFound) {
-		return nil, errors.New("qemu-system-x86_64 is missing, please install QEMU")
-	} else if err != nil {
-		return nil, err
-	}
-	done := make(chan struct{})
-	go func() {
-		cmd.Wait()
-		close(done)
-	}()
-	return done, nil
+	return fmt.Errorf("the VM is on but does not answer, look at the screen of %s in virt-manager", b.VMName())
 }
 
 // Stop shuts the box down cleanly, or switches it off if that takes too long.
@@ -109,14 +220,20 @@ func (b *Box) Stop() error {
 		return err
 	}
 	defer unlock()
-	if !b.Running() {
+	if on, err := b.Running(); err != nil {
+		return err
+	} else if !on {
 		return fmt.Errorf("%q is not running", b.Name)
 	}
 	// Repeat the request, because a VM that is still booting ignores it.
 	for range 6 {
-		b.qmp("system_powerdown") // if this fails, powerOff reports why
-		if b.waitUntilOff(5 * time.Second) {
-			return nil
+		virsh("shutdown", b.UUID) // if this fails, powerOff reports why
+		for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+			if on, err := b.Running(); err != nil {
+				return err
+			} else if !on {
+				return nil
+			}
 		}
 	}
 	return b.powerOff()
@@ -124,61 +241,71 @@ func (b *Box) Stop() error {
 
 // powerOff is like pulling the plug. It does nothing if the box is off.
 func (b *Box) powerOff() error {
-	if !b.Running() {
-		return nil
+	on, err := b.Running()
+	if err != nil || !on {
+		return err
 	}
-	err := b.qmp("quit")
-	if b.waitUntilOff(10 * time.Second) {
-		return nil
-	}
-	return errors.Join(errors.New("the VM does not switch off"), err)
+	_, err = virsh("destroy", b.UUID) // only switches the VM off, despite its name
+	return err
 }
 
-func (b *Box) waitUntilOff(limit time.Duration) bool {
-	for end := time.Now().Add(limit); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
-		if !b.Running() {
-			return true
+// forget removes the VM and its filter from libvirt.
+func (b *Box) forget() error {
+	if known, err := lists(b.UUID, "list", "--all", "--uuid"); err != nil {
+		return err
+	} else if known {
+		if _, err := virsh("undefine", b.UUID); err != nil {
+			return err
 		}
 	}
-	return false
+	known, err := lists(b.UUID, "nwfilter-list")
+	if err != nil || !known {
+		return err
+	}
+	_, err = virsh("nwfilter-undefine", b.UUID)
+	return err
 }
 
-// qmp sends one command to QEMU's control socket.
-func (b *Box) qmp(command string) error {
-	conn, err := net.Dial("unix", b.path("qmp.sock"))
+// OpenPort lets the box reach this TCP port on the internet, at once if it is
+// running.
+func (b *Box) OpenPort(port int) error {
+	if port < 1 || port > 65535 {
+		return errors.New("a port is a number from 1 to 65535")
+	}
+	if slices.Contains(b.Ports, port) {
+		return fmt.Errorf("port %d is already open", port)
+	}
+	ports := append(slices.Clone(b.Ports), port)
+	slices.Sort(ports)
+	return b.setPorts(ports)
+}
+
+// ClosePort takes that back.
+func (b *Box) ClosePort(port int) error {
+	i := slices.Index(b.Ports, port)
+	if i < 0 {
+		return fmt.Errorf("port %d is not open", port)
+	}
+	return b.setPorts(slices.Delete(slices.Clone(b.Ports), i, i+1))
+}
+
+func (b *Box) setPorts(ports []int) error {
+	unlock, err := b.lock()
 	if err != nil {
 		return err
 	}
-	defer conn.Close()
-	conn.SetDeadline(time.Now().Add(5 * time.Second))
-	in, out := json.NewDecoder(conn), json.NewEncoder(conn)
-
-	var greeting any
-	if err := in.Decode(&greeting); err != nil {
-		return fmt.Errorf("QEMU does not answer: %w", err)
+	defer unlock()
+	on, err := b.Running()
+	if err != nil {
+		return err
 	}
-	for _, name := range []string{"qmp_capabilities", command} {
-		if err := out.Encode(map[string]string{"execute": name}); err != nil {
+	before := b.Ports
+	b.Ports = ports
+	if on { // otherwise Start does it
+		if err := b.define("nwfilter-define", "filter"); err != nil {
+			b.Ports = before
 			return err
 		}
-		for {
-			var answer struct {
-				Return *json.RawMessage `json:"return"`
-				Error  *struct {
-					Desc string `json:"desc"`
-				} `json:"error"`
-			}
-			if err := in.Decode(&answer); err != nil {
-				return fmt.Errorf("QEMU does not answer: %w", err)
-			}
-			if answer.Error != nil {
-				return fmt.Errorf("QEMU: %s", answer.Error.Desc)
-			}
-			if answer.Return != nil {
-				break
-			}
-			// Anything else is an event, not the answer.
-		}
 	}
-	return nil
+	return b.save()
 }

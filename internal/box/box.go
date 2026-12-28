@@ -9,9 +9,8 @@
 //	disk.qcow2    thin copy of the base image
 //	seed.iso      first-start settings: host name and SSH key
 //	key, key.pub  SSH key that only opens this box
-//	qmp.sock      control socket of QEMU
-//	console.log   boot messages
-//	qemu.log      errors from QEMU, locked while the box runs
+//
+// libvirt runs the virtual machine, see vm.go.
 package box
 
 import (
@@ -37,7 +36,9 @@ type Box struct {
 	ID      string    `json:"id"` // folder and host name
 	CPUs    int       `json:"cpus"`
 	RAM     int       `json:"ram_gb"`
-	CID     uint32    `json:"cid"` // vsock address of the VM
+	UUID    string    `json:"uuid"`  // the VM and its filter in libvirt
+	CID     uint32    `json:"cid"`   // vsock address of the VM
+	Ports   []int     `json:"ports"` // open TCP ports to the internet
 	Created time.Time `json:"created"`
 
 	dir string
@@ -104,15 +105,12 @@ func Create(name string, cpus, ram int) (*Box, error) {
 	if ram < 1 {
 		return nil, errors.New("a box needs at least 1 GB of RAM")
 	}
-	if strings.Contains(Home(), ",") {
-		return nil, fmt.Errorf("QEMU cannot handle the comma in %s", Home())
-	}
 	base, err := baseImage()
 	if err != nil {
 		return nil, err
 	}
 
-	b := &Box{Name: name, ID: id, CPUs: cpus, RAM: ram, CID: randomCID(),
+	b := &Box{Name: name, ID: id, CPUs: cpus, RAM: ram, UUID: randomUUID(), CID: randomCID(), Ports: []int{443},
 		Created: time.Now().Truncate(time.Second), dir: filepath.Join(Home(), id)}
 	if err := os.MkdirAll(Home(), 0o700); err != nil {
 		return nil, err
@@ -146,11 +144,19 @@ func (b *Box) fill(base string) error {
 	if err := command("qemu-img", "create", "-q", "-f", "qcow2", "-F", "qcow2", "-b", base, b.path("disk.qcow2")); err != nil {
 		return err
 	}
+	return b.save()
+}
+
+// save writes box.json in one step, so nobody reads half a file.
+func (b *Box) save() error {
 	data, err := json.MarshalIndent(b, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(b.path("box.json"), append(data, '\n'), 0o600)
+	if err := os.WriteFile(b.path("box.json.new"), append(data, '\n'), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(b.path("box.json.new"), b.path("box.json"))
 }
 
 // writeSeed makes the small disk that cloud-init reads on the first start.
@@ -259,6 +265,9 @@ func (b *Box) Delete(keepOutbox bool) (kept string, err error) {
 	if err := b.powerOff(); err != nil {
 		return "", err
 	}
+	if err := b.forget(); err != nil {
+		return "", err
+	}
 	if keepOutbox {
 		dir := filepath.Join(Home(), "_kept")
 		if err := os.MkdirAll(dir, 0o700); err != nil {
@@ -293,6 +302,13 @@ func randomCID() uint32 {
 	var n [4]byte
 	rand.Read(n[:])
 	return 1000 + binary.NativeEndian.Uint32(n[:])%(1<<31-1000)
+}
+
+func randomUUID() string {
+	var n [16]byte
+	rand.Read(n[:])
+	n[6], n[8] = n[6]&0x0f|0x40, n[8]&0x3f|0x80 // marks it as random
+	return fmt.Sprintf("%x-%x-%x-%x-%x", n[:4], n[4:6], n[6:8], n[8:10], n[10:])
 }
 
 // command runs a program and includes its output in the error.

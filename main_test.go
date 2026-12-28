@@ -45,6 +45,11 @@ func check(t *testing.T, name, got, want string) {
 func makeBox(t *testing.T) (home string) {
 	t.Helper()
 	home = t.TempDir()
+	bin := t.TempDir() // a libvirt without any VMs
+	if err := os.WriteFile(filepath.Join(bin, "virsh"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	t.Setenv("THROWBOX_HOME", home)
 	outbox := filepath.Join(home, "demo", "outbox")
 	if err := os.MkdirAll(outbox, 0o700); err != nil {
@@ -52,7 +57,7 @@ func makeBox(t *testing.T) (home string) {
 	}
 	for path, content := range map[string]string{
 		filepath.Join(outbox, "result"):         "x",
-		filepath.Join(home, "demo", "box.json"): `{"name":"Demo","id":"demo","cpus":1,"ram_gb":1,"cid":5000}`,
+		filepath.Join(home, "demo", "box.json"): `{"name":"Demo","id":"demo","cpus":1,"ram_gb":1,"cid":5000,"uuid":"u","ports":[443]}`,
 	} {
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
@@ -109,6 +114,13 @@ func TestCommandMistakes(t *testing.T) {
 		{"new", 2, "name of the box is missing"},
 		{"new my fun", 2, "need quotes"},
 		{"new x --cpu 3", 2, "not defined"},
+		{"port", 2, "say what to do"},
+		{"port shut demo", 2, "unknown command"},
+		{"port open demo", 2, "port is missing"},
+		{"port open demo ssh", 2, "not a port"},
+		{"port open demo 99999", 1, "from 1 to 65535"},
+		{"port open demo 443", 1, "already open"},
+		{"port close demo 22", 1, "not open"},
 		{"stop demo", 1, "not running"},
 		{"attach demo", 1, "not running"},
 		{"start nobody", 1, "no box called"},
@@ -123,7 +135,7 @@ func TestCommandMistakes(t *testing.T) {
 
 func TestList(t *testing.T) {
 	makeBox(t)
-	for args, want := range map[string]string{"list": "stopped", "list --json": `"running": false`} {
+	for args, want := range map[string]string{"list": "stopped", "list --json": `"running": false`, "port list demo": "443", "port open demo 22": "Port 22 is open", "port list demo --json": "443"} {
 		var out bytes.Buffer
 		if code := run(strings.Fields(args), nil, &out, &out); code != 0 || !strings.Contains(out.String(), want) {
 			t.Errorf("%s: code %d, output %q", args, code, out.String())

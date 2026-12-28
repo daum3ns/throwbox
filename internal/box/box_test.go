@@ -1,12 +1,50 @@
 package box
 
 import (
+	"encoding/xml"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 )
+
+// fakeVirsh keeps its state in $FAKE: log, networks, vms, on and filters.
+const fakeVirsh = `#!/bin/sh
+cd "$FAKE" && shift 3 && echo "$*" >> log && touch networks vms on filters
+uuid() { sed -n 's/.*<uuid>\(.*\)<.uuid>.*/\1/p' "$1"; }
+drop() { grep -v "$2" "$1" > tmp; mv tmp "$1"; }
+[ "$1" = "$FAIL" ] && echo "error: broken" >&2 && exit 1
+case "$*" in
+"list --uuid") cat on ;;
+"list --all --uuid") cat vms ;;
+"net-list --name" | "net-list --all --name") cat networks ;;
+nwfilter-list) cat filters ;;
+net-define*) echo throwbox >> networks ;;
+nwfilter-define*) cp "$2" filter.xml; id=$(uuid "$2"); drop filters "$id"; echo "$id" >> filters ;;
+define*) cp "$2" vm.xml; id=$(uuid "$2"); drop vms "$id"; echo "$id" >> vms ;;
+start*) echo "$2" >> on ;;
+shutdown* | destroy*) drop on "$2" ;;
+undefine*) drop vms "$2" ;;
+nwfilter-undefine*) drop filters "$2" ;;
+esac
+exit 0
+`
+
+// fake reads one of the files that fakeVirsh keeps.
+func fake(name string) string {
+	data, _ := os.ReadFile(filepath.Join(os.Getenv("FAKE"), name))
+	return string(data)
+}
+
+func isOn(t *testing.T, b *Box) bool {
+	t.Helper()
+	on, err := b.Running()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return on
+}
 
 // setup gives the test its own home and replaces all outside programs.
 func setup(t *testing.T) {
@@ -17,6 +55,9 @@ func setup(t *testing.T) {
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	write(t, filepath.Join(data, "base.qcow2"), "base", 0o600)
 	write(t, filepath.Join(bin, "ssh"), "#!/bin/sh\nexit 255\n", 0o755)
+	write(t, filepath.Join(bin, "ssh"), "#!/bin/sh\nexit 0\n", 0o755)
+	write(t, filepath.Join(bin, "virsh"), fakeVirsh, 0o755)
+	t.Setenv("FAKE", t.TempDir())
 	write(t, filepath.Join(bin, "ssh-keygen"), "#!/bin/sh\nfor f; do :; done; echo secret > \"$f\"; echo public > \"$f.pub\"\n", 0o755)
 	write(t, filepath.Join(bin, "xorriso"), "#!/bin/sh\nfor d; do :; done; cat \"$d/user-data\" \"$d/meta-data\" > \"${d%/*}/seed.iso\"\n", 0o755)
 	write(t, filepath.Join(bin, "qemu-img"), "#!/bin/sh\nfor f; do :; done; echo \"$@\" > \"$f\"\n", 0o755)
@@ -73,7 +114,7 @@ func TestCreateFindList(t *testing.T) {
 	if seed, _ := os.ReadFile(b.path("seed.iso")); !strings.Contains(string(seed), "public") || strings.Contains(string(seed), "secret") {
 		t.Errorf("the seed must hold the public key and not the private one: %s", seed)
 	}
-	if b.Running() {
+	if isOn(t, b) {
 		t.Error("a new box is not running")
 	}
 	for _, name := range []string{"my fun project", "my-fun-project", "My Fun Project"} {
@@ -166,15 +207,139 @@ func TestLock(t *testing.T) {
 	}
 }
 
-func TestVMIsIsolated(t *testing.T) {
+func TestStartStopDelete(t *testing.T) {
 	setup(t)
-	args := create(t, "vm").qemuArgs()
-	nic := slices.Index(args, "-nic")
-	if nic < 0 || args[nic+1] != "none" || slices.Contains(args, "-netdev") {
-		t.Errorf("the VM must not have a network card: %v", args)
+	b := create(t, "life")
+	for range 2 { // a stopped box starts again
+		if err := b.Start(); err != nil || !isOn(t, b) {
+			t.Fatalf("Start: %v", err)
+		}
+		if err := b.Start(); err == nil {
+			t.Error("started twice")
+		}
+		if err := b.Stop(); err != nil || isOn(t, b) {
+			t.Fatalf("Stop: %v", err)
+		}
 	}
-	if !slices.Contains(args, "-sandbox") {
-		t.Error("QEMU must run in its sandbox")
+	if err := b.Stop(); err == nil {
+		t.Error("stopped twice")
+	}
+	if got := strings.Count(fake("log"), "net-define"); got != 1 {
+		t.Errorf("the network was defined %d times", got)
+	}
+	if err := b.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Delete(false); err != nil {
+		t.Fatal(err)
+	}
+	if left := fake("on") + fake("vms") + fake("filters"); left != "" {
+		t.Errorf("left in libvirt: %s", left)
+	}
+}
+
+// If libvirt has a problem, the box must stay complete.
+func TestLibvirtFails(t *testing.T) {
+	setup(t)
+	b := create(t, "safe")
+	if err := b.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"list", "destroy", "undefine", "nwfilter-undefine"} {
+		t.Setenv("FAIL", command)
+		if _, err := b.Delete(true); err == nil || !exists(b.path("box.json")) || !exists(b.path("outbox")) {
+			t.Errorf("%s fails: err = %v, or files are gone", command, err)
+		}
+	}
+	t.Setenv("FAIL", "nwfilter-define")
+	if err := b.Stop(); err == nil {
+		b.Start()
+	}
+	if isOn(t, b) {
+		t.Error("started without its filter")
+	}
+}
+
+func TestPorts(t *testing.T) {
+	setup(t)
+	b := create(t, "ports")
+	open := func(port string) bool {
+		return strings.Contains(fake("filter.xml"), "protocol='tcp' dstportstart='"+port+"'/></rule>\n")
+	}
+	if err := b.Start(); err != nil || !open("443") || open("22") {
+		t.Fatalf("a new box has only port 443: %v\n%s", err, fake("filter.xml"))
+	}
+	if err := b.OpenPort(22); err != nil || !open("22") || !open("443") {
+		t.Errorf("OpenPort must work at once: %v", err)
+	}
+	if again, _ := Find("ports"); !slices.Equal(again.Ports, []int{22, 443}) {
+		t.Errorf("saved ports = %v", again.Ports)
+	}
+	if err := b.ClosePort(22); err != nil || open("22") {
+		t.Errorf("ClosePort must work at once: %v", err)
+	}
+	for _, port := range []int{0, 65536, -1, 443} {
+		if b.OpenPort(port) == nil {
+			t.Errorf("opened port %d", port)
+		}
+	}
+	if b.ClosePort(22) == nil {
+		t.Error("closed a closed port")
+	}
+	t.Setenv("FAIL", "nwfilter-define")
+	if b.OpenPort(25) == nil || slices.Contains(b.Ports, 25) {
+		t.Error("claims an open port that libvirt refused")
+	}
+}
+
+// The home network must be blocked before any port is opened, and everything
+// else must be dropped at the end. libvirt sorts rules by priority.
+func TestFilterOrder(t *testing.T) {
+	setup(t)
+	b := create(t, "filter")
+	b.Ports = []int{22, 443}
+	if err := b.Start(); err != nil {
+		t.Fatal(err)
+	}
+	filter := fake("filter.xml")
+	last := -1
+	for _, rule := range []string{
+		"dstipaddr='10.0.0.0' dstipmask='8'", "dstipaddr='192.168.0.0' dstipmask='16'",
+		"dstportstart='22'", "dstportstart='443'", "<rule action='drop' direction='inout' priority='900'><mac/>",
+	} {
+		at := strings.Index(filter, rule)
+		if at <= last {
+			t.Errorf("%s is missing or in the wrong place:\n%s", rule, filter)
+		}
+		last = at
+	}
+	if vm := fake("vm.xml"); !strings.Contains(vm, "<filterref filter='throwbox-filter'/>") || strings.Count(vm, "<interface") != 1 {
+		t.Errorf("the VM needs exactly one network card with a filter:\n%s", vm)
+	}
+}
+
+// Names and paths may contain characters that are special in XML.
+func TestXMLIsSafe(t *testing.T) {
+	setup(t)
+	home := filepath.Join(t.TempDir(), "a'b<c>&d")
+	t.Setenv("THROWBOX_HOME", home)
+	b := create(t, "</title><evil/>")
+	if err := b.Start(); err != nil {
+		t.Fatal(err)
+	}
+	var vm struct {
+		Title string `xml:"title"`
+		Disks []struct {
+			Source struct {
+				File string `xml:"file,attr"`
+			} `xml:"source"`
+		} `xml:"devices>disk"`
+	}
+	if err := xml.Unmarshal([]byte(fake("vm.xml")), &vm); err != nil {
+		t.Fatal(err)
+	}
+	if vm.Title != "Throwbox: </title><evil/>" || vm.Disks[0].Source.File != b.path("disk.qcow2") {
+		t.Errorf("got %+v", vm)
 	}
 }
 
@@ -185,26 +350,5 @@ func TestSSHKeepsYourKeysOut(t *testing.T) {
 		if !strings.Contains(args, want) {
 			t.Errorf("%q is missing in %s", want, args)
 		}
-	}
-}
-
-func TestRunning(t *testing.T) {
-	setup(t)
-	bin, _, _ := strings.Cut(os.Getenv("PATH"), ":")
-	write(t, filepath.Join(bin, "qemu-system-x86_64"), "#!/bin/sh\necho no luck; exec sleep 0.3\n", 0o755)
-	b := create(t, "short")
-	exited, err := b.launch()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !b.Running() || !b.Running() {
-		t.Error("the VM should be running")
-	}
-	<-exited
-	if b.Running() {
-		t.Error("the VM should be off")
-	}
-	if err := b.Start(); err == nil || !strings.Contains(err.Error(), "no luck") {
-		t.Errorf("err = %v, want QEMU's own message", err)
 	}
 }

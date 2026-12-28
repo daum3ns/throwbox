@@ -55,6 +55,7 @@ func TestE2E(t *testing.T) {
 		"git config user.name":           "claude",
 		"systemctl --failed --no-legend": "",
 		"claude --version >/dev/null && echo works": "works",
+		"ls":           "inbox\noutbox",
 		"ls -A ~/.ssh": "authorized_keys",
 		"pgrep -u claude -t tty1 -x bash | wc -l": "1", // the screen in virt-manager
 	} {
@@ -71,30 +72,30 @@ func TestE2E(t *testing.T) {
 
 	// Port 443 is open, everything else is closed.
 	for options, want := range map[string]string{
-		"https://example.com":    "200",
-		"http://example.com":     "000",
-		"-6 https://example.com": "000",
+		"-m 8 https://example.com":    "200",
+		"-m 2 http://example.com":     "000",
+		"-m 2 -6 https://example.com": "000",
 	} {
-		if got := inside("curl -s -o /dev/null -m 8 -w '%{http_code}' " + options + " || true"); got != want {
+		if got := inside("curl -s -o /dev/null -w '%{http_code}' " + options + " || true"); got != want {
 			t.Errorf("curl %s = %s, want %s", options, got, want)
 		}
 	}
-	github := func() string {
+	github := func(seconds int) string {
 		t.Helper()
-		return inside("timeout 5 bash -c 'exec 3<>/dev/tcp/github.com/22; head -c 7 <&3' 2>/dev/null || true")
+		return inside(fmt.Sprintf("timeout %d", seconds) + " bash -c 'exec 3<>/dev/tcp/github.com/22; head -c 7 <&3' 2>/dev/null || true")
 	}
-	if got := github(); got != "" {
+	if got := github(2); got != "" {
 		t.Errorf("port 22 is open: %q", got)
 	}
 	must("port", "open", name, "22")
-	for try := 1; github() != "SSH-2.0"; try++ {
+	for try := 1; github(5) != "SSH-2.0"; try++ {
 		if try == 3 { // one try can fail on a bad connection
 			t.Error("port 22 is still closed")
 			break
 		}
 	}
 	must("port", "close", name, "22")
-	if got := github(); got != "" {
+	if got := github(2); got != "" {
 		t.Errorf("port 22 is still open: %q", got)
 	}
 
@@ -111,7 +112,7 @@ func TestE2E(t *testing.T) {
 	must("port", "open", name, port)
 	addresses := []string{lanAddress(t), "10.77.0.1"}
 	for _, address := range addresses {
-		inside("sudo curl -s -m 3 http://" + net.JoinHostPort(address, port) + " || true")
+		inside("sudo curl -s -m 2 http://" + net.JoinHostPort(address, port) + " || true")
 	}
 	if len(reached) > 0 {
 		t.Errorf("the box reached this PC from %s", <-reached)
@@ -120,6 +121,28 @@ func TestE2E(t *testing.T) {
 		if _, err := http.Get("http://" + net.JoinHostPort(address, port)); err != nil {
 			t.Errorf("the test server does not work: %v", err)
 		}
+	}
+
+	// The inbox and outbox are shared live. The inbox is read-only, even for root
+	// who tries to change that.
+	folder := func(path ...string) string { return filepath.Join(append([]string{home, id}, path...)...) }
+	shared := func() {
+		t.Helper()
+		if err := os.WriteFile(folder("inbox", "question"), []byte("ping"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		inside("cat inbox/question > outbox/answer && sudo touch outbox/from-root")
+		if got, err := os.ReadFile(folder("outbox", "answer")); string(got) != "ping" {
+			t.Errorf("outbox: %q, %v", got, err)
+		}
+		if err := os.Remove(folder("outbox", "from-root")); err != nil {
+			t.Errorf("a file from root in the box must belong to the user: %v", err)
+		}
+	}
+	shared()
+	inside("sudo mount -o remount,rw inbox; sudo sh -c 'echo changed > inbox/question; touch inbox/new; rm inbox/question' || true")
+	if got, _ := os.ReadFile(folder("inbox", "question")); string(got) != "ping" {
+		t.Errorf("the box changed the inbox: %q", got)
 	}
 
 	// Files and ports survive a restart.
@@ -132,6 +155,7 @@ func TestE2E(t *testing.T) {
 		t.Errorf("attached to a stopped box: %s", out)
 	}
 	must("start", name)
+	shared()
 	if got := inside("cat note"); got != "still here" {
 		t.Errorf("note = %q", got)
 	}
@@ -149,6 +173,9 @@ func TestE2E(t *testing.T) {
 	}
 	if kept, _ := filepath.Glob(filepath.Join(home, "_kept", id+"-*", "result")); len(kept) != 1 {
 		t.Errorf("the outbox is lost: %v", kept)
+	}
+	if out, err := exec.Command("pgrep", "-af", home).Output(); err == nil {
+		t.Errorf("still running: %s", out)
 	}
 	for _, list := range [][]string{{"list", "--all", "--name"}, {"nwfilter-list"}} {
 		out, err := exec.Command("virsh", append([]string{"-q", "-c", "qemu:///system"}, list...)...).CombinedOutput()

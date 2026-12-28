@@ -4,8 +4,7 @@ Run Claude Code in disposable virtual machines, so it can work on its own
 without touching your computer.
 
 **Status:** early development. Boxes can be created and used, and they reach
-the internet. Claude is not logged in yet, and the inbox and outbox are not
-visible inside the box yet.
+the internet. Claude is not logged in yet.
 
 ## Requirements
 
@@ -55,9 +54,14 @@ again.
     throwbox stop "my fun project"
     throwbox delete "my fun project"
 
-Each box is a folder in `~/throwboxes` with an `inbox`, an `outbox` and the disk
-of its virtual machine. Deleting a box asks whether to keep the outbox. Build the
-base image first, see below.
+Each box is a folder in `~/throwboxes`. Use two of its subfolders to exchange
+files. They are shared live, so changes show up on the other side at once:
+
+- `inbox`: files for Claude. The box can only read them.
+- `outbox`: files from Claude. Look at them before you run anything from there.
+
+Deleting a box asks whether to keep the outbox. Build the base image first, see
+below.
 
 ## Internet access
 

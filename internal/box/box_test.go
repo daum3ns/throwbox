@@ -5,8 +5,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 )
 
 // fakeVirsh keeps its state in $FAKE: log, networks, vms, on and filters.
@@ -29,6 +32,15 @@ undefine*) drop vms "$2" ;;
 nwfilter-undefine*) drop filters "$2" ;;
 esac
 exit 0
+`
+
+// fakeVirtiofsd notes its process ID and runs until somebody stops it.
+const fakeVirtiofsd = `#!/bin/sh
+[ "$FAIL" = virtiofsd ] && echo "no luck" && exit 1
+echo "$*" >> "$FAKE/shares"
+echo $$ >> "$FAKE/pids"
+touch "${1#--socket-path=}"
+exec sleep 5
 `
 
 // fake reads one of the files that fakeVirsh keeps.
@@ -57,6 +69,7 @@ func setup(t *testing.T) {
 	write(t, filepath.Join(bin, "ssh"), "#!/bin/sh\nexit 255\n", 0o755)
 	write(t, filepath.Join(bin, "ssh"), "#!/bin/sh\nexit 0\n", 0o755)
 	write(t, filepath.Join(bin, "virsh"), fakeVirsh, 0o755)
+	write(t, filepath.Join(bin, "virtiofsd"), fakeVirtiofsd, 0o755)
 	t.Setenv("FAKE", t.TempDir())
 	write(t, filepath.Join(bin, "ssh-keygen"), "#!/bin/sh\nfor f; do :; done; echo secret > \"$f\"; echo public > \"$f.pub\"\n", 0o755)
 	write(t, filepath.Join(bin, "xorriso"), "#!/bin/sh\nfor d; do :; done; cat \"$d/user-data\" \"$d/meta-data\" > \"${d%/*}/seed.iso\"\n", 0o755)
@@ -349,6 +362,55 @@ func TestSSHKeepsYourKeysOut(t *testing.T) {
 	for _, want := range []string{"-F none", "IdentityAgent=none", "ForwardAgent=no", "ForwardX11=no", "IdentitiesOnly=yes"} {
 		if !strings.Contains(args, want) {
 			t.Errorf("%q is missing in %s", want, args)
+		}
+	}
+}
+
+func TestShares(t *testing.T) {
+	setup(t)
+	b := create(t, "shares")
+	if err := b.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(strings.TrimSpace(fake("shares")), "\n") {
+		inbox := strings.Contains(line, "--shared-dir="+b.path("inbox"))
+		if readonly := strings.Contains(line, "--readonly"); readonly != inbox {
+			t.Errorf("only the inbox is read-only: %s", line)
+		}
+	}
+	for _, name := range []string{"inbox", "outbox"} {
+		if !strings.Contains(fake("vm.xml"), "<source socket='"+b.path(name+".sock")+"'/>") {
+			t.Errorf("the VM does not know the %s", name)
+		}
+	}
+}
+
+func TestSharesEndIfTheVMDoesNotStart(t *testing.T) {
+	setup(t)
+	b := create(t, "broken")
+	t.Setenv("FAIL", "virtiofsd")
+	if err := b.Start(); err == nil || !strings.Contains(err.Error(), "no luck") || isOn(t, b) {
+		t.Errorf("err = %v, want the message of virtiofsd and no VM", err)
+	}
+	t.Setenv("FAIL", "start")
+	if err := b.Start(); err == nil {
+		t.Error("libvirt failed, but Start did not")
+	}
+	pids := strings.Fields(fake("pids"))
+	if len(pids) != 2 {
+		t.Fatalf("pids = %v", pids)
+	}
+	for _, pid := range pids {
+		n, _ := strconv.Atoi(pid)
+		gone := false
+		for range 100 {
+			if gone = syscall.Kill(n, 0) != nil; gone {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		if !gone {
+			t.Errorf("virtiofsd %s still runs", pid)
 		}
 	}
 }

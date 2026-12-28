@@ -57,6 +57,8 @@ var templates = template.Must(template.New("").Funcs(template.FuncMap{"xml": esc
   <title>Throwbox: {{xml .Name}}</title>
   <memory unit='GiB'>{{.RAM}}</memory>
   <vcpu>{{.CPUs}}</vcpu>
+  <!-- Shared folders need shared memory. -->
+  <memoryBacking><source type='memfd'/><access mode='shared'/></memoryBacking>
   <os><type machine='q35'>hvm</type></os>
   <features><acpi/></features>
   <cpu mode='host-passthrough'/>
@@ -74,6 +76,13 @@ var templates = template.Must(template.New("").Funcs(template.FuncMap{"xml": esc
       <target dev='vdb' bus='virtio'/>
       <readonly/>
     </disk>
+{{- range .Shares}}
+    <filesystem type='mount'>
+      <driver type='virtiofs'/>
+      <source socket='{{xml ($.Path (print . ".sock"))}}'/>
+      <target dir='{{.}}'/>
+    </filesystem>
+{{- end}}
     <interface type='network'>
       <source network='throwbox'/>
       <model type='virtio'/>
@@ -127,6 +136,9 @@ func virsh(args ...string) (string, error) {
 	err := cmd.Run()
 	if errors.Is(err, exec.ErrNotFound) {
 		return "", errors.New("virsh is missing, please install libvirt")
+	}
+	if strings.Contains(problem.String(), "failed to connect to the hypervisor") {
+		return "", errors.New("libvirt is not running or you may not use it; try: sudo systemctl enable --now libvirtd.socket")
 	}
 	if err != nil {
 		return "", fmt.Errorf("libvirt: %s", strings.TrimPrefix(strings.TrimSpace(problem.String()), "error: "))
@@ -197,12 +209,17 @@ func (b *Box) Start() error {
 	if err := b.define("define", "vm"); err != nil {
 		return err
 	}
+	stopShares, err := b.startShares()
+	if err != nil {
+		return err
+	}
 	if _, err := virsh("start", b.UUID); err != nil {
+		stopShares()
 		return err
 	}
 	for end := time.Now().Add(90 * time.Second); time.Now().Before(end); time.Sleep(300 * time.Millisecond) {
 		if b.ssh("true").Run() == nil {
-			return nil
+			return b.mountShares()
 		}
 		if on, err := b.Running(); err != nil {
 			return err

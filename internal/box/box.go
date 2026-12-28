@@ -10,7 +10,8 @@
 //	seed.iso      first-start settings: host name and SSH key
 //	key, key.pub  SSH key that only opens this box
 //
-// libvirt runs the virtual machine, see vm.go.
+// libvirt runs the virtual machine, see vm.go. While it runs, there are also a
+// .sock and a .log file for the inbox and the outbox, see share.go.
 package box
 
 import (

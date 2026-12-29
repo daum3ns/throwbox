@@ -39,7 +39,7 @@ const percent=(a,b)=>b?Math.round(100*a/b):0;
 // Meters like in htop: [||||||......] 38%
 const bars=(pct,n=14)=>{const f=Math.max(0,Math.min(n,Math.round(pct*n/100)));return `<i>${'|'.repeat(f)}</i><u>${'.'.repeat(n-f)}</u>`;};
 // The numbers of a meter change all the time, so live() fills them in.
-const meter=id=>`<span class="ht" data-meter="${esc(id)}">[<span>${bars(0)}</span>] <span>…</span></span>`;
+const meter=(id,n=14)=>`<span class="ht" data-meter="${esc(id)}" data-n="${n}">[<span>${bars(0,n)}</span>] <span>–</span></span>`;
 const ico=d=>`<svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="${d}"/></svg>`;
 const ICON={dash:ico('M2 2h5v5H2zM9 2h5v5H9zM2 9h5v5H2zM9 9h5v5H9z'),map:ico('M6 2h4v4H6zM1 10h4v4H1zM11 10h4v4h-4zM8 6v2M3 10V8h10v2'),usage:ico('M2 14V9M6 14V4M10 14V7M14 14V2')};
 
@@ -90,8 +90,7 @@ const PAGES={
   <form id="limitall"><label>Daily limit for all boxes together<span class="inline" style="max-width:260px"><input id="allvalue" value="${all.limit?tokens(all.limit).replace(' ',''):''}" placeholder="off" autocomplete="off"><button>Set</button></span></label></form>`;
  },
  box:()=>`<div class="row" id="head"></div>
-  <div class="work"><div class="term" id="term"></div><div class="files" id="files"></div></div>
-  <div class="stats" id="numbers"></div>`,
+  <div class="work"><div class="term" id="term"></div><div class="files" id="files"></div></div>`,
 };
 // The page of a box has parts that change on their own, so that the terminal
 // stays as it is.
@@ -101,12 +100,14 @@ const PARTS={
   const u=used(b),files=a=>a.length?'<ul>'+a.map(f=>`<li>${esc(f)}</li>`).join('')+'</ul>':'<div class="dim">Empty</div>';
   return `<div class="drop in" id="inbox"><h2>Inbox</h2>${files(b.inbox)}<label class="upload">Add files<input type="file" multiple id="upload"></label> <small>or drop them here</small></div>
    <div class="drop"><h2>Outbox</h2>${files(b.outbox)}<button data-a="folder" data-id="${b.id}">Open folder</button></div>
-   <form class="drop" id="limitform"><h2>Daily limit</h2><span class="inline"><input id="limit" value="${b.limit?tokens(b.limit).replace(' ',''):''}" placeholder="off" aria-label="Tokens per day" autocomplete="off"><button>Set</button></span>
-    <small>${b.limit?`${percent(u.today,b.limit)}% used today. `:''}Like 500k. At the limit, Claude saves its work and the box shuts down.</small></form>
+   <form class="drop" id="limitform"><h2>Tokens</h2>
+    ${b.limit?`<div class="ht">[${bars(percent(u.today,b.limit),12)}] ${percent(u.today,b.limit)}% of ${tokens(b.limit)}</div>`:''}
+    <small>${tokens(u.today)} today, ${tokens(u.week)} in 7 days</small>
+    <label><small>Daily limit, like 500k</small><span class="inline"><input id="limit" value="${b.limit?tokens(b.limit).replace(' ',''):''}" placeholder="off" autocomplete="off" title="At the limit, Claude saves its work and the box shuts down."><button>Set</button></span></label></form>
    <form class="drop" id="portform"><h2>Open ports</h2><div class="ports">${b.ports.map(p=>`<button type="button" data-a="closeport" data-port="${p}" title="Close port ${p}">${p} ×</button>`).join('')||'<span class="dim">None</span>'}</div>
-    <span class="inline"><input id="port" inputmode="numeric" placeholder="22" aria-label="Port to open" autocomplete="off"><button>Open</button></span></form>`;
+    <span class="inline"><input id="port" inputmode="numeric" placeholder="22" aria-label="Port to open" autocomplete="off"><button>Open</button></span></form>
+   <div class="drop"><h2>Computer</h2><div><small>CPU</small><br>${meter('cpu-'+b.id,12)}</div><div><small>RAM</small><br>${meter('ram-'+b.id,12)}</div></div>`;
  },
- numbers(b){const u=used(b);return `<div><small>Tokens today</small><b>${tokens(u.today)}</b></div><div><small>Last 7 days</small><b>${tokens(u.week)}</b></div><div><small>CPU</small><b data-live="cpu-${b.id}">–</b></div><div><small>RAM</small><b data-live="ram-${b.id}">–</b></div>`;},
 };
 // put only replaces what has changed, and leaves a part alone while the user
 // types in it.
@@ -126,11 +127,10 @@ function draw(force){
 function live(){
  for(const b of boxes){
   const s=stats.find(x=>x.name===b.name);
-  const values={cpu:s?[s.cpu,s.cpu+'%']:[0,'…'],ram:s?[percent(s.used_gb,s.ram_gb),s.used_gb.toFixed(1)+' / '+s.ram_gb+' GB']:[0,'…']};
+  const values={cpu:s&&[s.cpu,s.cpu+'%'],ram:s&&[percent(s.used_gb,s.ram_gb),s.used_gb.toFixed(1)+' / '+s.ram_gb+' GB']};
   for(const k in values){
-   const m=document.querySelector(`[data-meter="${k}-${b.id}"]`),t=document.querySelector(`[data-live="${k}-${b.id}"]`);
-   if(m){m.children[0].innerHTML=bars(values[k][0]);m.children[1].textContent=values[k][1];}
-   if(t)t.textContent=b.running?values[k][1]:'–';
+   const m=document.querySelector(`[data-meter="${k}-${b.id}"]`),[part,text]=b.running&&values[k]||[0,'–'];
+   if(m){m.children[0].innerHTML=bars(part,+m.dataset.n);m.children[1].textContent=text;}
   }
  }
 }

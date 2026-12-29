@@ -49,9 +49,6 @@ main{overflow:auto;padding:18px 22px;display:flex;flex-direction:column;gap:14px
 .drop.in{border-style:dashed;border-width:2px}.drop.over{border-color:var(--acc)}
 .drop ul{list-style:none;margin:0 0 8px;padding:0}.drop li{padding:3px 0;overflow-wrap:anywhere}
 label.chk{display:flex;gap:8px;padding:3px 0}
-.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:12px;border-top:1px solid var(--line);padding-top:12px}
-.stats b{display:block;font-size:18px;font-variant-numeric:tabular-nums}
-.bar{height:8px;background:var(--line);border-radius:4px;overflow:hidden}.bar i{display:block;height:100%;background:var(--acc)}
 table{border-collapse:collapse;width:100%}td,th{text-align:right;padding:9px 8px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
 td:first-child,th:first-child{text-align:left}th{font-size:13px;color:var(--dim)}
 svg{display:block}
@@ -65,8 +62,9 @@ footer code{flex:1;font:inherit;overflow:hidden;text-overflow:ellipsis;white-spa
 @media(max-width:620px){body{grid-template:auto 1fr auto/minmax(0,1fr)}aside{border:0;max-height:38vh}}
 .ports{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}.ports button{padding:2px 9px}
 .inline{display:flex;gap:8px}.inline button{flex:none}.inline input{width:100%;min-width:0;padding:6px 8px;border:1px solid var(--line);border-radius:7px;background:var(--bg)}
-.term{padding:10px 4px 6px 12px;height:max(420px,calc(100vh - 250px))}.term .screen{flex:1;min-height:0;overflow:hidden}
+.term{padding:10px 4px 6px 12px;height:max(420px,calc(100vh - 145px))}.term .screen{flex:1;min-height:0;overflow:hidden}
 .term .note{margin:auto;display:grid;gap:12px;justify-items:center}.term .note button{color:var(--ink)}
 .upload{position:relative;overflow:hidden;display:inline-block;padding:7px 13px;border:1px solid var(--line);border-radius:7px;cursor:pointer}.upload:focus-within,.upload:hover{border-color:var(--acc)}.upload input[type=file]{position:absolute;inset:0;width:100%;opacity:0;pointer-events:none}
 .toast.bad{border-color:var(--bad)}.toast span{white-space:pre-wrap;overflow-wrap:anywhere;max-width:460px}
 .left td,.left th{text-align:left}
+#limitform label{display:block;margin-top:8px}

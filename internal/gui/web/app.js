@@ -72,7 +72,7 @@ function sideHTML(){
 const PAGES={
  dash(){
   const on=boxes.filter(b=>b.running).length;
-  return `<div class="hello"><h1>gm ${esc(user)}<span class="cur"></span></h1><p>There ${on===1?'is 1 box':`are ${on||'no'} boxes`} running.</p></div>
+  return `<div class="hello"><h1>gm ${esc(user)}<span class="cur"></span></h1><div class="row"><p class="grow">There ${on===1?'is 1 box':`are ${on||'no'} boxes`} running.</p>${on>1?'<button data-a="stopall">Stop all</button>':''}</div></div>
   ${boxes.length?`<div style="overflow:auto"><table class="dash"><tr><th>Name</th><th>CPU</th><th>RAM</th><th>Tokens today</th><th></th></tr>${
    boxes.slice().sort((a,b)=>b.running-a.running).map(b=>`<tr class="${b.running?'':'off'}"><td><button class="name" data-a="open" data-id="${b.id}">${carton(state(b),24)}<span>${esc(b.name)}${win(b)}</span></button></td>
    <td>${b.running?meter('cpu-'+b.id):esc(label(b))}</td><td>${b.running?meter('ram-'+b.id):''}</td><td>${tokens(used(b).today)}</td><td>${power(b)}</td></tr>`).join('')}</table></div>`
@@ -169,6 +169,7 @@ const ACTIONS={
  closeport:t=>act('port','close',cur,t.dataset.port),
  close:t=>t.closest('dialog').close(''),
  new(){$('dnew').querySelector('form').reset();$('dnew').returnValue='';$('dnew').showModal();},
+ stopall(){$('dstop').returnValue='';$('dstop').showModal();},
  del(){
   const b=box(),n=b.outbox.length;
   $('dtitle').textContent=`Delete ${b.name}?`;
@@ -187,6 +188,15 @@ $('dnew').addEventListener('close',async()=>{
  for(const [flag,i] of [['--start','nstart'],['--win','nwin'],['--limit','nlimit']])if(v(i))args.push(flag+'='+v(i));
  toast(carton('on',34),`Creating <b>${esc(v('nname'))}</b> …`,60000);
  if(await act(...args)!==null)toast(carton('on',34),`<b>${esc(v('nname'))}</b> is ready.`,5000);
+});
+$('dstop').addEventListener('close',async()=>{
+ if($('dstop').returnValue!=='ok')return;
+ const on=boxes.filter(b=>b.running&&!busy[b.id]);
+ for(const b of on)busy[b.id]='Stopping …';
+ draw(true);
+ await act('stop','--all');
+ for(const b of on)delete busy[b.id];
+ await refresh();draw(true);
 });
 $('ddel').addEventListener('close',async()=>{
  const b=box();

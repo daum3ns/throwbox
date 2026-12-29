@@ -75,7 +75,7 @@ it; your boxes keep running.
     throwbox attach "my fun project"    # Claude
     throwbox shell "my fun project"     # a normal shell
     throwbox open "my fun project"      # the results, in your file manager
-    throwbox stop "my fun project"
+    throwbox stop "my fun project"      # or: throwbox stop --all
     throwbox delete "my fun project"
 
 Claude can also start by itself and work until a condition is met:

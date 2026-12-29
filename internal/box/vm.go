@@ -263,6 +263,37 @@ func (b *Box) Stop() error {
 	return b.powerOff()
 }
 
+// StopAll shuts down all running boxes at the same time and returns their
+// names.
+func StopAll() ([]string, error) {
+	boxes, err := List()
+	if err != nil {
+		return nil, err
+	}
+	names := []string{}
+	results := make(chan error)
+	for _, b := range boxes {
+		on, runErr := b.Running()
+		if runErr != nil {
+			err = errors.Join(err, runErr)
+		}
+		if on {
+			names = append(names, b.Name)
+			go func() {
+				stopErr := b.Stop()
+				if stopErr != nil {
+					stopErr = fmt.Errorf("%s: %w", b.Name, stopErr)
+				}
+				results <- stopErr
+			}()
+		}
+	}
+	for range names {
+		err = errors.Join(err, <-results)
+	}
+	return names, err
+}
+
 // powerOff is like pulling the plug. It does nothing if the box is off.
 func (b *Box) powerOff() error {
 	on, err := b.Running()

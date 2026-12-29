@@ -38,6 +38,7 @@ Usage:
   throwbox list [--json]                   show all boxes
   throwbox start NAME                      switch a box on
   throwbox stop NAME                       shut a box down, its disk stays
+  throwbox stop --all                      shut all boxes down
   throwbox attach NAME                     open Claude in a box
   throwbox shell NAME [COMMAND]            open a shell in a box
   throwbox open NAME                       show the outbox in the file manager
@@ -257,6 +258,15 @@ func cmdList(args []string, stdout io.Writer) error {
 }
 
 func cmdPower(action string, args []string, stdout io.Writer) error {
+	if action == "stop" && len(args) == 1 && args[0] == "--all" {
+		names, err := box.StopAll()
+		if err == nil && len(names) == 0 {
+			fmt.Fprintln(stdout, "No box is running.")
+		} else if err == nil {
+			fmt.Fprintf(stdout, "Stopped: %s\n", strings.Join(names, ", "))
+		}
+		return err
+	}
 	names, err := parse(newFlags(), args, 1)
 	if err != nil {
 		return err

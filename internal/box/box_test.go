@@ -16,7 +16,7 @@ import (
 const fakeVirsh = `#!/bin/sh
 cd "$FAKE" && shift 3 && echo "$*" >> log && touch networks vms on filters
 uuid() { sed -n 's/.*<uuid>\(.*\)<.uuid>.*/\1/p' "$1"; }
-drop() { grep -v "$2" "$1" > tmp; mv tmp "$1"; }
+drop() { (flock 9; grep -v "$2" "$1" > tmp; cat tmp > "$1") 9> lock; }
 [ "$1" = "$FAIL" ] && echo "error: broken" >&2 && exit 1
 case "$*" in
 "list --uuid") cat on ;;
@@ -514,5 +514,22 @@ func TestOutboxPath(t *testing.T) {
 	write(t, filepath.Join(bin, "xdg-open"), "#!/bin/sh\necho \"$1\" > \"$FAKE/opened\"\n", 0o755)
 	if err := b.OpenOutbox(); err != nil || strings.TrimSpace(fake("opened")) != b.path("outbox") {
 		t.Errorf("opened %q, %v", fake("opened"), err)
+	}
+}
+
+func TestStopAll(t *testing.T) {
+	setup(t)
+	a, b, off := create(t, "a"), create(t, "b"), create(t, "off")
+	for _, x := range []*Box{a, b} {
+		if err := x.Start(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	names, err := StopAll()
+	if err != nil || !slices.Equal(names, []string{"a", "b"}) || isOn(t, a) || isOn(t, b) || isOn(t, off) {
+		t.Errorf("StopAll = %v, %v", names, err)
+	}
+	if names, err := StopAll(); err != nil || len(names) != 0 {
+		t.Errorf("again: %v, %v", names, err)
 	}
 }

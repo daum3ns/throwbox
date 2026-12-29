@@ -131,6 +131,7 @@ func TestCommandMistakes(t *testing.T) {
 		{"port open demo 443", 1, "already open"},
 		{"port close demo 22", 1, "not open"},
 		{"stop demo", 1, "not running"},
+		{"stop demo --all", 2, "not defined"},
 		{"attach demo", 1, "not running"},
 		{"attach demo ls", 2, "unexpected"},
 		{"shell demo", 1, "not running"},
@@ -147,7 +148,7 @@ func TestCommandMistakes(t *testing.T) {
 
 func TestList(t *testing.T) {
 	makeBox(t)
-	for args, want := range map[string]string{"list": "stopped", "list --json": `"running": false`, "usage": "all boxes", "limit demo 500k": "at most 500k", "limit --all 2M": "at most 2M", "port list demo": "443", "port open demo 22": "Port 22 is open", "port list demo --json": "443"} {
+	for args, want := range map[string]string{"list": "stopped", "list --json": `"running": false`, "usage": "all boxes", "stop --all": "No box is running", "limit demo 500k": "at most 500k", "limit --all 2M": "at most 2M", "port list demo": "443", "port open demo 22": "Port 22 is open", "port list demo --json": "443"} {
 		var out bytes.Buffer
 		if code := run(strings.Fields(args), nil, &out, &out); code != 0 || !strings.Contains(out.String(), want) {
 			t.Errorf("%s: code %d, output %q", args, code, out.String())

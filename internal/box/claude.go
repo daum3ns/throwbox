@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"strings"
 
-	"throwbox/prompts"
+	"github.com/daum3ns/throwbox/prompts"
 )
 
 // The login token is stored in the keychain of the desktop, such as KWallet

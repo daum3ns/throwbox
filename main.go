@@ -18,10 +18,10 @@ import (
 	"text/tabwriter"
 	"time"
 
-	"throwbox/image"
-	"throwbox/internal/box"
-	"throwbox/internal/gui"
-	"throwbox/internal/setup"
+	"github.com/daum3ns/throwbox/image"
+	"github.com/daum3ns/throwbox/internal/box"
+	"github.com/daum3ns/throwbox/internal/gui"
+	"github.com/daum3ns/throwbox/internal/setup"
 )
 
 // version is set by the Makefile.

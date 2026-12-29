@@ -37,7 +37,7 @@ So far Throwbox is only tested on Arch Linux.
 
 ## Install
 
-    git clone <repo>
+    git clone https://github.com/daum3ns/throwbox.git
     cd throwbox
     make
     sudo make install

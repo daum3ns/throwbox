@@ -15,9 +15,9 @@ import (
 // Install has the command that installs everything, by the ID in
 // /etc/os-release. The README shows the same commands.
 var Install = map[string]string{
-	"arch":   "sudo pacman -S --needed go make qemu-base libvirt dnsmasq iptables virtiofsd libisoburn openssh libsecret libnotify",
-	"debian": "sudo apt install golang-go make qemu-system-x86 qemu-utils libvirt-daemon-system libvirt-clients dnsmasq-base virtiofsd xorriso openssh-client libsecret-tools libnotify-bin",
-	"fedora": "sudo dnf install golang make qemu-kvm qemu-img libvirt virtiofsd xorriso openssh-clients libsecret libnotify",
+	"arch":   "sudo pacman -S --needed go make qemu-base libvirt dnsmasq iptables virtiofsd libisoburn openssh curl libsecret libnotify",
+	"debian": "sudo apt install golang-go make qemu-system-x86 qemu-utils libvirt-daemon-system libvirt-clients dnsmasq-base virtiofsd xorriso openssh-client curl libsecret-tools libnotify-bin",
+	"fedora": "sudo dnf install golang make qemu-kvm qemu-img libvirt virtiofsd xorriso openssh-clients curl libsecret libnotify",
 }
 
 // Problem is something the user has to fix.

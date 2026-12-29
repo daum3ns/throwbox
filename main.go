@@ -15,6 +15,7 @@ import (
 	"strings"
 	"syscall"
 	"text/tabwriter"
+	"time"
 
 	"throwbox/internal/box"
 )
@@ -30,12 +31,17 @@ Usage:
   throwbox new NAME [--cpus 4] [--ram 4]   create and start a box
       --start TEXT                         Claude begins with this at once
       --win TEXT                           Claude works until this is met
+      --limit 500k                         tokens per day, see below
   throwbox list [--json]                   show all boxes
   throwbox start NAME                      switch a box on
   throwbox stop NAME                       shut a box down, its disk stays
   throwbox attach NAME                     open Claude in a box
   throwbox shell NAME [COMMAND]            open a shell in a box
   throwbox open NAME                       show the outbox in the file manager
+  throwbox usage [--json]                  tokens per box
+  throwbox limit NAME 500k                 stop the box at this many tokens a day
+  throwbox limit --all 2M                  the same for all boxes together
+      off instead of a number              no limit
   throwbox delete NAME                     delete a box forever
       --keep-outbox or --drop-outbox       do not ask about the outbox
       --yes                                do not ask for confirmation
@@ -86,6 +92,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = cmdLogout(args, stdout)
 	case "delete":
 		err = cmdDelete(args, stdin, stdout)
+	case "usage":
+		err = cmdUsage(args, stdout)
+	case "limit":
+		err = cmdLimit(args, stdout)
 	case "port":
 		err = cmdPort(args, stdout)
 	case "watch": // the background process of a running box
@@ -148,9 +158,14 @@ func cmdNew(args []string, stdout io.Writer) error {
 	ram := flags.Int("ram", 4, "")
 	start := flags.String("start", "", "")
 	win := flags.String("win", "", "")
+	limitText := flags.String("limit", "off", "")
 	names, err := parse(flags, args, 1)
 	if err != nil {
 		return err
+	}
+	limit, err := box.ParseTokens(*limitText)
+	if err != nil {
+		return usageError{err.Error()}
 	}
 	hasTask := strings.TrimSpace(*start+*win) != ""
 	if hasTask {
@@ -158,7 +173,7 @@ func cmdNew(args []string, stdout io.Writer) error {
 			return err
 		}
 	}
-	b, err := box.Create(names[0], box.Options{CPUs: *cpus, RAM: *ram, Instructions: *start, Win: *win})
+	b, err := box.Create(names[0], box.Options{CPUs: *cpus, RAM: *ram, Instructions: *start, Win: *win, Limit: limit})
 	if err != nil {
 		return err
 	}
@@ -213,6 +228,10 @@ func cmdList(args []string, stdout io.Writer) error {
 		state := "stopped"
 		if b.Running {
 			state = "running"
+		} else if budget, err := b.Budget(time.Now()); err != nil {
+			return err
+		} else if budget.Reached() {
+			state = "limit reached"
 		}
 		goal := ""
 		if b.Goal != nil {
@@ -454,6 +473,84 @@ func printJSON(stdout io.Writer, value any) error {
 	out := json.NewEncoder(stdout)
 	out.SetIndent("", "  ")
 	return out.Encode(value)
+}
+
+func cmdUsage(args []string, stdout io.Writer) error {
+	flags := newFlags()
+	asJSON := flags.Bool("json", false, "")
+	if _, err := parse(flags, args, 0); err != nil {
+		return err
+	}
+	boxes, err := box.List()
+	if err != nil {
+		return err
+	}
+	type item struct {
+		Name  string `json:"name"`
+		Today int    `json:"today"`
+		Week  int    `json:"week"`
+		Total int    `json:"total"`
+		Limit int    `json:"limit"`
+	}
+	now := time.Now()
+	all := item{Name: "all boxes", Limit: box.LimitForAll()}
+	items := []item{}
+	for _, b := range boxes {
+		used := b.Usage()
+		i := item{b.Name, used.Since(box.Midnight(now, 0)), used.Since(box.Midnight(now, 6)), used.Total(), b.Limit}
+		items = append(items, i)
+		all.Today, all.Week, all.Total = all.Today+i.Today, all.Week+i.Week, all.Total+i.Total
+	}
+	if *asJSON {
+		return printJSON(stdout, map[string]any{"boxes": items, "all": all})
+	}
+	table := tabwriter.NewWriter(stdout, 0, 0, 3, ' ', 0)
+	fmt.Fprintln(table, "NAME\tTODAY\t7 DAYS\tTOTAL\tSHARE\tDAILY LIMIT")
+	for _, i := range append(items, all) {
+		share, limit := 0, "off"
+		if all.Week > 0 {
+			share = (100*i.Week + all.Week/2) / all.Week
+		}
+		if i.Limit > 0 {
+			limit = fmt.Sprintf("%s (%d%% used)", box.FormatTokens(i.Limit), 100*i.Today/i.Limit)
+		}
+		fmt.Fprintf(table, "%s\t%s\t%s\t%s\t%d%%\t%s\n", i.Name, box.FormatTokens(i.Today),
+			box.FormatTokens(i.Week), box.FormatTokens(i.Total), share, limit)
+	}
+	return table.Flush()
+}
+
+func cmdLimit(args []string, stdout io.Writer) error {
+	all := len(args) > 0 && args[0] == "--all"
+	if all {
+		args = args[1:]
+	}
+	if len(args) != 1 && all || len(args) != 2 && !all {
+		return usageError{"use: limit NAME 500k, or: limit --all 2M"}
+	}
+	tokens, err := box.ParseTokens(args[len(args)-1])
+	if err != nil {
+		return usageError{err.Error()}
+	}
+	who := "All boxes together"
+	if all {
+		err = box.SetLimitForAll(tokens)
+	} else {
+		var b *box.Box
+		if b, err = box.Find(args[0]); err != nil {
+			return err
+		}
+		who, err = b.Name, b.SetLimit(tokens)
+	}
+	if err != nil {
+		return err
+	}
+	if tokens == 0 {
+		fmt.Fprintf(stdout, "%s: no daily limit.\n", who)
+	} else {
+		fmt.Fprintf(stdout, "%s: at most %s tokens per day.\n", who, box.FormatTokens(tokens))
+	}
+	return nil
 }
 
 func cmdWatch(args []string) error {

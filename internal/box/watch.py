@@ -3,8 +3,9 @@
 #   goal     a goal was set
 #   met      the goal was met
 #   stopped  Claude has finished or failed, and nothing happened for SECONDS
+#   usage    tokens per hour (UTC), whenever they have changed
 #   alive    nothing new; makes a broken connection end this program
-import glob, json, subprocess, sys, time
+import glob, json, os, subprocess, sys, time
 
 folder, patience = sys.argv[1], float(sys.argv[2])
 offsets = {}
@@ -15,7 +16,8 @@ def emit(event, **more):
 
 
 def new_entries():
-    for path in sorted(glob.glob(folder + "/*.jsonl")):
+    # Subagents and other folders only matter for the usage.
+    for path in sorted(glob.glob(os.path.dirname(folder) + "/**/*.jsonl", recursive=True)):
         with open(path, "rb") as log:
             log.seek(offsets.get(path, 0))
             data = log.read()
@@ -23,9 +25,36 @@ def new_entries():
         offsets[path] = offsets.get(path, 0) + len(data)
         for line in data.splitlines():
             try:
-                yield json.loads(line)
+                yield json.loads(line), os.path.dirname(path) == folder
             except ValueError:
                 pass
+
+
+counted = {}  # message ID: (hour, tokens)
+
+
+def count(entry):
+    """Each message is logged several times, so the highest number counts."""
+    message = entry.get("message") or {}
+    usage, key = message.get("usage"), message.get("id")
+    if entry.get("type") != "assistant" or not usage or not key:
+        return False
+    tokens = round(
+        (usage.get("input_tokens") or 0)
+        + (usage.get("cache_creation_input_tokens") or 0)
+        + (usage.get("cache_read_input_tokens") or 0) / 10
+        + (usage.get("output_tokens") or 0)
+    )
+    hour, before = counted.get(key, (entry.get("timestamp", "")[:13], 0))
+    counted[key] = (hour, max(before, tokens))
+    return tokens > before
+
+
+def usage_per_hour():
+    hours = {}
+    for hour, tokens in counted.values():
+        hours[hour] = hours.get(hour, 0) + tokens
+    return hours
 
 
 def text_of(entry):
@@ -46,10 +75,12 @@ def someone_watches():
 finished = reported = failed = False
 text = ""
 changed = spoke = time.monotonic()
+more_usage = False
 old = True  # the first round reads what happened before
 while True:
-    for entry in new_entries():
-        if entry.get("isSidechain"):
+    for entry, is_main in new_entries():
+        more_usage = count(entry) or more_usage
+        if entry.get("isSidechain") or not is_main:
             continue
         changed = time.monotonic()
         note = entry.get("attachment") or {}
@@ -73,6 +104,9 @@ while True:
     if old:
         reported, old = True, False
     now = time.monotonic()
+    if more_usage:
+        emit("usage", usage=usage_per_hour())
+        more_usage, spoke = False, now
     if finished and not reported and now - changed >= patience:
         reported = True
         emit("stopped", failed=failed, text=text, watched=someone_watches())

@@ -15,50 +15,170 @@ import (
 	"time"
 )
 
-// TestE2E takes a real box through its whole life, using only the program
-// itself, like a user would. It needs the internet.
-func TestE2E(t *testing.T) {
-	home := t.TempDir()
-	t.Setenv("THROWBOX_HOME", home)
-	tbox := func(args ...string) (string, error) {
-		// A limit for each command, so a hanging test still cleans up.
-		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
-		defer cancel()
-		cmd := exec.CommandContext(ctx, "./throwbox", args...)
-		cmd.WaitDelay = time.Second
-		out, err := cmd.CombinedOutput()
-		return strings.TrimSpace(string(out)), err
-	}
-	must := func(args ...string) string {
-		t.Helper()
-		out, err := tbox(args...)
-		if err != nil {
-			t.Fatalf("throwbox %q: %v\n%s", args, err, out)
-		}
-		return out
-	}
-	// The name is unique, because all boxes on a PC share one libvirt.
-	name := fmt.Sprintf("Übungs box %d", os.Getpid())
-	id := fmt.Sprintf("uebungs-box-%d", os.Getpid())
-	t.Cleanup(func() { tbox("delete", name, "--yes", "--drop-outbox") })
+// testToken looks like a login, but is not valid.
+const testToken = "sk-ant-oat01-this_is-only_a-test-token"
 
-	// Stand-ins for the keychain and for notifications.
-	const token = "sk-ant-oat01-this_is-only_a-test-token"
-	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "secret-tool"), []byte("#!/bin/sh\necho "+token+"\n"), 0o755); err != nil {
+// env is a separate home for boxes, with stand-ins for the keychain and for
+// notifications. The tests use only the program itself, like a user would.
+// They need the internet, but no login.
+type env struct {
+	t           *testing.T
+	home, notes string
+	name, id    string // of the box
+	variables   []string
+}
+
+func newEnv(t *testing.T, name, id string) *env {
+	t.Parallel()
+	dir := t.TempDir()
+	// The name is unique, because all boxes on a PC share one libvirt.
+	e := &env{t: t, home: filepath.Join(dir, "home"), notes: filepath.Join(dir, "notes"),
+		name: fmt.Sprintf("%s %d", name, os.Getpid()), id: fmt.Sprintf("%s-%d", id, os.Getpid())}
+	bin := filepath.Join(dir, "bin")
+	if err := os.Mkdir(bin, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	notes := filepath.Join(t.TempDir(), "notes")
-	if err := os.WriteFile(filepath.Join(bin, "notify-send"), []byte("#!/bin/sh\nshift 3; echo \"$1 | $2\" >> "+notes+"\n"), 0o755); err != nil {
-		t.Fatal(err)
+	for program, script := range map[string]string{
+		"secret-tool": "echo " + testToken,
+		"notify-send": "shift 3; echo \"$1 | $2\" >> " + e.notes,
+	} {
+		if err := os.WriteFile(filepath.Join(bin, program), []byte("#!/bin/sh\n"+script+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	e.variables = append(os.Environ(), "THROWBOX_HOME="+e.home, "PATH="+bin+":"+os.Getenv("PATH"))
+	t.Cleanup(func() { e.run("delete", e.name, "--yes", "--drop-outbox") })
+	return e
+}
+
+func (e *env) run(args ...string) (string, error) {
+	// A limit for each command, so a hanging test still cleans up.
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "./throwbox", args...)
+	cmd.Env = e.variables
+	cmd.WaitDelay = time.Second
+	out, err := cmd.CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+func (e *env) must(args ...string) string {
+	e.t.Helper()
+	out, err := e.run(args...)
+	if err != nil {
+		e.t.Fatalf("throwbox %q: %v\n%s", args, err, out)
+	}
+	return out
+}
+
+func (e *env) inside(command string) string {
+	e.t.Helper()
+	return e.must("shell", e.name, command)
+}
+
+func (e *env) folder(path ...string) string {
+	return filepath.Join(append([]string{e.home, e.id}, path...)...)
+}
+
+// standIn replaces Claude Code in the box with a script.
+func (e *env) standIn(script string) {
+	e.t.Helper()
+	if err := os.WriteFile(e.folder("inbox", "claude"), []byte("#!/bin/bash\n"+script+"\n"), 0o755); err != nil {
+		e.t.Fatal(err)
+	}
+	e.inside("sudo install -m 755 inbox/claude /usr/local/bin/claude")
+	os.Remove(e.folder("inbox", "claude"))
+}
+
+// attach opens Claude in a terminal until this file appears in the outbox, and
+// then closes the terminal like a window. It returns what the file says.
+func (e *env) attach(file string) string {
+	e.t.Helper()
+	os.Remove(e.folder("outbox", file))
+	terminal := exec.Command("script", "-qec", "./throwbox attach '"+e.name+"'", "/dev/null")
+	terminal.Env = e.variables
+	if err := terminal.Start(); err != nil {
+		e.t.Fatal(err)
+	}
+	defer func() {
+		terminal.Process.Kill()
+		terminal.Wait()
+	}()
+	for range 60 {
+		if data, _ := os.ReadFile(e.folder("outbox", file)); len(data) > 0 {
+			return strings.TrimSpace(string(data))
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	e.t.Error("Claude did not start")
+	return ""
+}
+
+// noted waits for a notification.
+func (e *env) noted(want string) {
+	e.t.Helper()
+	for range 80 {
+		if data, _ := os.ReadFile(e.notes); strings.Contains(string(data), want) {
+			return
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	data, _ := os.ReadFile(e.notes)
+	e.t.Errorf("no notification %q, only: %s", want, data)
+}
+
+// TestE2ELimit lets a stand-in for Claude use up the daily limit.
+func TestE2ELimit(t *testing.T) {
+	e := newEnv(t, "limit box", "limit-box")
+	e.must("new", e.name, "--ram", "1", "--cpus", "1", "--limit", "1000")
+	e.standIn(`log=~/.claude/projects/-home-claude-work/1.jsonl
+mkdir -p "$(dirname "$log")"
+say() {
+    echo "{\"type\":\"assistant\",\"timestamp\":\"$(date -u +%FT%T)\",\"message\":{\"id\":\"$1\",\"stop_reason\":\"$2\",\"usage\":{\"output_tokens\":$3}}}" >> "$log"
+}
+say m1 tool_use 900
+echo started > ~/outbox/started
+while IFS= read -r line; do
+    case $line in
+    more) say m2 tool_use 200 ;;
+    *"Save your work now"*) echo saved > ~/outbox/summary.md; say m3 end_turn 50 ;;
+    esac
+done`)
+	e.attach("started")
+	e.noted("80% of the daily limit | 900 of 1k tokens")
+	e.inside("tmux send-keys -t claude more Enter")
+	e.noted("daily limit reached")
+	e.noted("stopped at the daily limit | 1k of 1k tokens")
+	if got, _ := os.ReadFile(e.folder("outbox", "summary.md")); string(got) != "saved\n" {
+		t.Errorf("Claude could not save its work: %q", got)
+	}
+	if out := e.must("list"); !strings.Contains(out, "limit reached") {
+		t.Errorf("list: %s", out)
+	}
+	if out := e.must("usage"); !strings.Contains(out, "115% used") {
+		t.Errorf("usage: %s", out)
+	}
+	if out, err := e.run("start", e.name); err == nil || !strings.Contains(out, "raise it") {
+		t.Errorf("started at the limit: %v %s", err, out)
+	}
+	if out := e.must("limit", e.name, "off"); !strings.Contains(out, "no daily limit") {
+		t.Errorf("limit: %s", out)
+	}
+	if out := e.must("list"); !strings.Contains(out, "stopped") {
+		t.Errorf("list: %s", out)
+	}
+}
+
+// TestE2E takes a real box through its whole life.
+func TestE2E(t *testing.T) {
+	e := newEnv(t, "Übungs box", "uebungs-box")
+	home, name, id, folder := e.home, e.name, e.id, e.folder
+	tbox, must, inside, noted := e.run, e.must, e.inside, e.noted
 
 	must("new", name, "--ram", "2", "--cpus", "2", "--start", "Say \"hi\" for $5", "--win", "It's done")
 	if out := must("list"); !strings.Contains(out, "running") {
 		t.Errorf("list: %s", out)
 	}
-	inside := func(command string) string { t.Helper(); return must("shell", name, command) }
 	for command, want := range map[string]string{
 		"id -un":                         "claude",
 		"sudo id -un":                    "root",
@@ -137,7 +257,6 @@ func TestE2E(t *testing.T) {
 
 	// The inbox and outbox are shared live. The inbox is read-only, even for root
 	// who tries to change that.
-	folder := func(path ...string) string { return filepath.Join(append([]string{home, id}, path...)...) }
 	shared := func() {
 		t.Helper()
 		if err := os.WriteFile(folder("inbox", "question"), []byte("ping"), 0o600); err != nil {
@@ -159,17 +278,6 @@ func TestE2E(t *testing.T) {
 
 	// The real Claude Code started by itself. The token is not valid, so it
 	// reports an error, and the goal stays open. This costs nothing.
-	noted := func(want string) {
-		t.Helper()
-		for range 80 {
-			if data, _ := os.ReadFile(notes); strings.Contains(string(data), want) {
-				return
-			}
-			time.Sleep(500 * time.Millisecond)
-		}
-		data, _ := os.ReadFile(notes)
-		t.Errorf("no notification %q, only: %s", want, data)
-	}
 	noted(name + ": Claude stopped with an error")
 	if out := must("list"); !strings.Contains(out, "[ ] It's done") {
 		t.Errorf("list: %s", out)
@@ -184,30 +292,9 @@ func TestE2E(t *testing.T) {
 	// Claude gets the token and its instructions, and keeps working after the
 	// terminal is closed. A small program plays Claude, and another one the
 	// keychain, so this needs no login.
-	inside(`printf '%s\n' '#!/bin/bash' 'echo "$CLAUDE_CODE_OAUTH_TOKEN $PWD $*" > ~/outbox/claude; exec sleep 600' |
-		sudo tee /usr/local/bin/claude > /dev/null; sudo chmod 755 /usr/local/bin/claude`)
-	attach := func() string {
-		t.Helper()
-		os.Remove(folder("outbox", "claude"))
-		terminal := exec.Command("script", "-qec", "./throwbox attach '"+name+"'", "/dev/null")
-		if err := terminal.Start(); err != nil {
-			t.Fatal(err)
-		}
-		for range 60 {
-			if data, _ := os.ReadFile(folder("outbox", "claude")); len(data) > 0 {
-				terminal.Process.Kill() // like closing the window
-				terminal.Wait()
-				return strings.TrimSpace(string(data))
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-		terminal.Process.Kill()
-		terminal.Wait()
-		t.Error("Claude did not start")
-		return ""
-	}
-	want := token + " /home/claude/work --dangerously-skip-permissions --append-system-prompt-file /run/throwbox/prompt.md"
-	if got := attach(); got != want {
+	e.standIn(`echo "$CLAUDE_CODE_OAUTH_TOKEN $PWD $*" > ~/outbox/claude; exec sleep 600`)
+	want := testToken + " /home/claude/work --dangerously-skip-permissions --append-system-prompt-file /run/throwbox/prompt.md"
+	if got := e.attach("claude"); got != want {
 		t.Errorf("Claude started with %q, want %q", got, want)
 	}
 	for command, want := range map[string]string{
@@ -238,7 +325,7 @@ func TestE2E(t *testing.T) {
 		t.Errorf("the token survived a restart: %s", got)
 	}
 	inside("mkdir -p .claude/projects/-home-claude-work && touch .claude/projects/-home-claude-work/1.jsonl")
-	if got := attach(); !strings.HasSuffix(got, " --continue") {
+	if got := e.attach("claude"); !strings.HasSuffix(got, " --continue") {
 		t.Errorf("Claude does not continue its conversation: %q", got)
 	}
 	shared()

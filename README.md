@@ -93,6 +93,22 @@ files. They are shared live, so changes show up on the other side at once:
 Deleting a box asks whether to keep the outbox. Build the base image first, see
 below.
 
+## Usage and daily limit
+
+    throwbox usage                            # tokens per box
+    throwbox limit "my fun project" 500k      # per day, for this box
+    throwbox limit --all 2M                   # for all boxes together
+    throwbox limit "my fun project" off
+
+`throwbox new` takes `--limit 500k` as well. You get a notification at 80
+percent. At the limit, Claude is asked to commit its work and to write a summary,
+for at most 5 minutes. Then the box shuts down. Nothing is lost, and it can start
+again the next day, or when you raise the limit.
+
+This is a brake, not an exact limit. The numbers come from Claude Code's logs
+inside the box, cached tokens count as a tenth, and saving the work needs some
+tokens too. They cannot tell how much of your Claude plan is left.
+
 ## Internet access
 
 A box may only use the ports you open for it. At first that is 443, which is

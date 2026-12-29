@@ -49,11 +49,13 @@ type event struct {
 	Text    string `json:"text"`
 	Failed  bool   `json:"failed"`
 	Watched bool   `json:"watched"` // Claude is open in a terminal
+	Usage   Usage  `json:"usage"`
 }
 
 // Watch is the background process of a running box. It notices what Claude
 // does and tells the user. It ends when the box is off.
 func (b *Box) Watch() error {
+	w := &watcher{id: b.ID, now: time.Now, notify: notify, save: (*Box).saveWork, stop: (*Box).Stop}
 	for {
 		cmd := b.ssh("python3", "-u", "-", "/home/claude/.claude/projects/-home-claude-work",
 			fmt.Sprint(patience.Seconds()))
@@ -65,7 +67,7 @@ func (b *Box) Watch() error {
 		if err := cmd.Start(); err != nil {
 			return err
 		}
-		b.follow(out)
+		w.follow(out)
 		cmd.Wait()
 		if on, err := b.Running(); err != nil || !on {
 			return err
@@ -74,24 +76,101 @@ func (b *Box) Watch() error {
 	}
 }
 
+// watcher remembers what Watch needs between two events. Tests replace the
+// functions.
+type watcher struct {
+	id     string
+	warned string    // the day of the last warning about the limit
+	saving time.Time // since when Claude saves its work before the box stops
+	now    func() time.Time
+	notify func(title, body string) error
+	save   func(*Box) error
+	stop   func(*Box) error
+}
+
+// saveTime is how long Claude may take to save its work at the limit.
+const saveTime = 5 * time.Minute
+
 // follow handles events until the connection ends.
-func (b *Box) follow(events io.Reader) {
+func (w *watcher) follow(events io.Reader) {
 	lines := bufio.NewScanner(events)
+	lines.Buffer(nil, 1<<20)
 	for lines.Scan() {
 		var e event
 		if json.Unmarshal(lines.Bytes(), &e) != nil {
 			continue
 		}
-		title, body, err := b.handle(e)
-		if err != nil {
+		if err := w.on(e); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 		}
-		if title != "" {
-			if err := notify(title, body); err != nil {
-				fmt.Fprintln(os.Stderr, err)
-			}
+	}
+}
+
+func (w *watcher) on(e event) error {
+	b, err := load(w.id) // again each time, because the limit may have changed
+	if err != nil {
+		return err
+	}
+	if e.Usage != nil {
+		if err := b.addUsage(e.Usage); err != nil {
+			return err
 		}
 	}
+	title, body, err := b.handle(e)
+	if !w.saving.IsZero() && e.Event == "stopped" {
+		title = "" // this is about the limit now, see below
+	}
+	if title != "" {
+		err = errors.Join(err, w.notify(title, body))
+	}
+	return errors.Join(err, w.checkLimit(b, e))
+}
+
+// checkLimit warns at 80 percent. At the limit, it lets Claude save its work
+// and then stops the box.
+func (w *watcher) checkLimit(b *Box, e event) error {
+	budget, err := b.Budget(w.now())
+	if err != nil {
+		return err
+	}
+	switch {
+	case !w.saving.IsZero():
+		if e.Event != "stopped" && w.now().Sub(w.saving) < saveTime {
+			return nil
+		}
+		return errors.Join(w.stop(b), w.notify(b.Name+": stopped at the daily limit",
+			budget.String()+"\nIt can start again tomorrow, or when you raise the limit."))
+	case budget.Reached():
+		w.saving = w.now()
+		err := w.notify(b.Name+": daily limit reached", "Claude saves its work, then the box shuts down.")
+		if saveErr := w.save(b); saveErr != nil { // nothing to wait for
+			w.saving = w.now().Add(-saveTime)
+		}
+		return err
+	case budget.Near() && w.warned != w.now().Format(time.DateOnly):
+		w.warned = w.now().Format(time.DateOnly)
+		return w.notify(b.Name+": 80% of the daily limit", budget.String())
+	}
+	return nil
+}
+
+// saveScript types into Claude's terminal: it interrupts Claude, clears the
+// goal, which would keep it working, and asks it to save.
+const saveScript = `set -e
+send() { tmux send-keys -t claude "$@"; sleep 1; }
+tmux has-session -t claude
+send Escape
+send C-u
+send -l "/goal clear"
+send Enter
+send -l "The daily token limit is reached and this box shuts down in a few minutes. Save your work now: commit all changes, and write into ~/outbox/summary.md what is done and what is still open. Then stop."
+send Enter
+`
+
+func (b *Box) saveWork() error {
+	cmd := b.ssh("bash", "-s")
+	cmd.Stdin = strings.NewReader(saveScript)
+	return cmd.Run()
 }
 
 // handle stores what is worth keeping, and returns a message for the user if
@@ -131,11 +210,7 @@ func (b *Box) goalText(goal string) string {
 }
 
 func (b *Box) saveGoal(goal string, met bool) error {
-	data, err := json.Marshal(Goal{b.goalText(goal), met})
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(b.path("goal.json"), append(data, '\n'), 0o600)
+	return writeJSON(b.path("goal.json"), Goal{b.goalText(goal), met})
 }
 
 // clean makes text from the box safe to show: one line, without control

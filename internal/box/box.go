@@ -12,7 +12,7 @@
 //
 // libvirt runs the virtual machine, see vm.go. While it runs, there are also a
 // .sock and a .log file for the inbox and the outbox, see share.go, and a
-// background process that writes goal.json and watch.log, see watch.go.
+// background process that writes goal.json, usage.json and watch.log, see watch.go.
 package box
 
 import (
@@ -44,6 +44,7 @@ type Box struct {
 	// What Claude does first, and when it is done. Both may be empty.
 	Instructions string    `json:"instructions,omitempty"`
 	Win          string    `json:"win,omitempty"`
+	Limit        int       `json:"limit,omitempty"` // tokens per day, see usage.go
 	Created      time.Time `json:"created"`
 
 	dir string
@@ -101,6 +102,7 @@ func makeID(name string) (string, error) {
 type Options struct {
 	CPUs, RAM         int
 	Instructions, Win string // see Box
+	Limit             int
 }
 
 // Create makes a new box but does not start it.
@@ -123,7 +125,7 @@ func Create(name string, o Options) (*Box, error) {
 
 	b := &Box{Name: name, ID: id, CPUs: o.CPUs, RAM: o.RAM, UUID: randomUUID(), CID: randomCID(), Ports: []int{443},
 		Created: time.Now().Truncate(time.Second), dir: filepath.Join(Home(), id),
-		Instructions: strings.TrimSpace(o.Instructions), Win: strings.TrimSpace(o.Win)}
+		Instructions: strings.TrimSpace(o.Instructions), Win: strings.TrimSpace(o.Win), Limit: o.Limit}
 	if err := b.checkTask(); err != nil {
 		return nil, err
 	}
@@ -163,16 +165,7 @@ func (b *Box) fill(base string) error {
 }
 
 // save writes box.json in one step, so nobody reads half a file.
-func (b *Box) save() error {
-	data, err := json.MarshalIndent(b, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(b.path("box.json.new"), append(data, '\n'), 0o600); err != nil {
-		return err
-	}
-	return os.Rename(b.path("box.json.new"), b.path("box.json"))
-}
+func (b *Box) save() error { return writeJSON(b.path("box.json"), b) }
 
 // writeSeed makes the small disk that cloud-init reads on the first start.
 func (b *Box) writeSeed() error {

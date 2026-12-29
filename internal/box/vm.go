@@ -199,6 +199,11 @@ func (b *Box) Start() error {
 	} else if on {
 		return fmt.Errorf("%q is already running", b.Name)
 	}
+	if budget, err := b.Budget(time.Now()); err != nil {
+		return err
+	} else if budget.Reached() {
+		return fmt.Errorf("the daily limit is reached (%s); raise it with: throwbox limit", budget)
+	}
 	if err := b.ensureNetwork(); err != nil {
 		return err
 	}

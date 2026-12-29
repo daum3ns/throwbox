@@ -60,6 +60,12 @@ func Home() string {
 	return filepath.Join(os.Getenv("HOME"), "throwboxes")
 }
 
+// HasBaseImage reports whether boxes can be created.
+func HasBaseImage() bool {
+	_, err := baseImage()
+	return err == nil
+}
+
 // baseImage returns the image new boxes are copied from. It resolves the
 // link, because a box must keep using the image it was made from.
 func baseImage() (string, error) {
@@ -73,7 +79,7 @@ func baseImage() (string, error) {
 	}
 	path, err := filepath.EvalSymlinks(filepath.Join(data, "base.qcow2"))
 	if errors.Is(err, os.ErrNotExist) {
-		return "", errors.New(`the base image is missing, please run "make image" first`)
+		return "", errors.New(`the base image is missing, please run "throwbox setup" first`)
 	}
 	return path, err
 }

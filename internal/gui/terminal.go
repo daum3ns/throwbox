@@ -25,14 +25,19 @@ var boxID = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 func (s *server) openTerminal(w http.ResponseWriter, r *http.Request) {
 	var request struct {
-		Box string
+		Box   string
+		Setup bool // instead of a box
 		size
 	}
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1000)).Decode(&request); err != nil || !boxID.MatchString(request.Box) {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1000)).Decode(&request); err != nil || !request.Setup && !boxID.MatchString(request.Box) {
 		http.Error(w, "which box?", http.StatusBadRequest)
 		return
 	}
 	cmd := exec.Command(s.program, "attach", request.Box)
+	if request.Setup {
+		cmd = exec.Command(s.program, "setup")
+	}
+	defer s.visit()()
 	screen, err := startInTerminal(cmd, request.size)
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusInternalServerError)

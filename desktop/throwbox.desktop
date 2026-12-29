@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Throwbox
+Comment=Run Claude Code in disposable virtual machines
+Exec=@BIN@/throwbox gui
+Icon=throwbox
+Terminal=false
+Categories=Development;
+Keywords=claude;vm;sandbox;

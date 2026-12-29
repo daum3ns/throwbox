@@ -89,6 +89,7 @@ const PAGES={
   <div style="overflow:auto"><table><tr><th>Box</th><th>Today</th><th>7 days</th><th>Total</th><th>Share</th><th>Daily limit</th></tr>${usage.boxes.map(row).join('')}${row(all)}</table></div>
   <form id="limitall"><label>Daily limit for all boxes together<span class="inline" style="max-width:260px"><input id="allvalue" value="${all.limit?tokens(all.limit).replace(' ',''):''}" placeholder="off" autocomplete="off"><button>Set</button></span></label></form>`;
  },
+ setup:()=>`<div class="hello"><h1>Welcome to Throwbox</h1><p>Let us prepare this PC. It is needed only once.</p></div><div class="term" id="term"></div>`,
  box:()=>`<div class="row" id="head"></div>
   <div class="work"><div class="term" id="term"></div><div class="files" id="files"></div></div>`,
 };
@@ -148,7 +149,7 @@ function refresh(){
 }
 function problem(text){
  if(!$('offline'))document.body.insertAdjacentHTML('beforeend','<div class="toast bad" id="offline" role="alert"><span></span></div>');
- $('offline').firstChild.textContent=text==='Failed to fetch'||text.startsWith('NetworkError')?'Throwbox is not running any more. Start it again with: throwbox gui':text;
+ $('offline').firstChild.textContent=text==='Failed to fetch'||text.startsWith('NetworkError')?'Throwbox is not running any more. Please open it again.':text;
 }
 function toast(icon,html,ms,bad){
  document.querySelectorAll('.toast:not(#offline)').forEach(x=>x.remove());
@@ -167,12 +168,14 @@ let term=null; // the open one: {id, screen, fit, ended, ...}
 // drawTerminal opens Claude's terminal if its box is on the page, and closes
 // it if not. A hidden page counts as closed, so that notifications still come.
 function drawTerminal(){
- const b=view==='box'&&!document.hidden?box():null;
- const on=b&&b.running&&!busy[b.id];
- if(term&&(!on||term.id!==b.id))closeTerminal();
- if(on&&!term)openTerminal(b.id);
- if(view==='box'&&!term)put('term',`<div class="note">${carton(state(box()),70)}<div>${esc(label(box()))}</div></div>`);
+ const b=view==='box'?box():null;
+ // "setup" is not a box, but has a terminal as well.
+ const wanted=document.hidden&&view!=='setup'?'':view==='setup'?'/setup':b&&b.running&&!busy[b.id]?b.id:'';
+ if(term&&term.id!==wanted)closeTerminal();
+ if(wanted&&!term)openTerminal(wanted);
+ if(b&&!term)put('term',`<div class="note">${carton(state(b),70)}<div>${esc(label(b))}</div></div>`);
 }
+const isReady=()=>tbox('setup','--check').then(()=>true,()=>false);
 function closeTerminal(){
  const t=term;term=null;
  t.stop.abort();t.watch.disconnect();t.screen.dispose();
@@ -188,7 +191,7 @@ async function openTerminal(id){
  t.watch=new ResizeObserver(()=>{if(place.offsetWidth)t.fit.fit();});t.watch.observe(place);
  const send=(what,body)=>fetch(`/api/terminal/${t.session}/${what}`,{method:'POST',headers:{'X-Throwbox-Key':key},body});
  try{
-  const r=await fetch('/api/terminal',{method:'POST',signal:t.stop.signal,headers:{'X-Throwbox-Key':key},body:JSON.stringify({box:id,cols:t.screen.cols,rows:t.screen.rows})});
+  const r=await fetch('/api/terminal',{method:'POST',signal:t.stop.signal,headers:{'X-Throwbox-Key':key},body:JSON.stringify({...id==='/setup'?{setup:true}:{box:id},cols:t.screen.cols,rows:t.screen.rows})});
   if(!r.ok)throw new Error(await r.text());
   // One request after the other, so that letters keep their order.
   let waiting='';
@@ -213,7 +216,9 @@ async function openTerminal(id){
  if(t!==term)return; // closed by us
  // Claude was ended, or could not start. What it said stays visible.
  t.session='';t.screen.options.disableStdin=true;
- $('term').insertAdjacentHTML('beforeend','<div class="row" style="padding:8px 0"><button data-a="reopen" style="color:var(--ink)">Open Claude again</button></div>');
+ if(id==='/setup'&&await isReady()){view='dash';draw(true);return toast(carton('on',34),'Throwbox is ready. Create your first box!',8000);}
+ if(t!==term)return;
+ $('term').insertAdjacentHTML('beforeend','<div class="row" style="padding:8px 0"><button data-a="reopen" style="color:var(--ink)">'+(id==='/setup'?'Go on with the setup':'Open Claude again')+'</button></div>');
  t.fit.fit();
 }
 document.addEventListener('visibilitychange',()=>draw());
@@ -339,7 +344,13 @@ document.addEventListener('keydown',e=>{
    sessionStorage.setItem('key',key);sessionStorage.setItem('user',user);
   }catch(e){if(!key)return problem(e.message);}
  }
- if(!key)return problem('Please open Throwbox with: throwbox gui');
+ if(!key)return problem('Please open Throwbox from the start menu, or with: throwbox');
+ // The server ends when this request does, so when the page is closed.
+ (async()=>{for(;;){
+  try{await (await fetch('/api/here',{method:'POST',headers:{'X-Throwbox-Key':key}})).text();}catch{}
+  await new Promise(r=>setTimeout(r,2000));
+ }})();
+ if(!await isReady())view='setup';
  await refresh();
  setInterval(refresh,2500);
  for(;;){

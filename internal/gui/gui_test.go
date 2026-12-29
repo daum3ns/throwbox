@@ -242,3 +242,60 @@ func TestPage(t *testing.T) {
 		}
 	}
 }
+
+// The server ends by itself when the page is closed, but not while it is
+// reloaded or while a command runs.
+func TestServerEndsWithThePage(t *testing.T) {
+	arrive, leave := arriveTime, leaveTime
+	arriveTime, leaveTime = 400*time.Millisecond, 300*time.Millisecond
+	t.Cleanup(func() { arriveTime, leaveTime = arrive, leave })
+	runs := func(url string) bool {
+		response, err := http.Get(url)
+		if err == nil {
+			response.Body.Close()
+		}
+		return err == nil
+	}
+
+	url, code := start(t)
+	key := login(t, url, code)
+	openPage := func() (closePage func()) {
+		ctx, cancel := context.WithCancel(context.Background())
+		r, _ := http.NewRequestWithContext(ctx, "POST", url+"/api/here", nil)
+		r.Header.Set("X-Throwbox-Key", key)
+		go http.DefaultClient.Do(r)
+		return cancel
+	}
+	closePage := openPage()
+	time.Sleep(700 * time.Millisecond)
+	if !runs(url) {
+		t.Fatal("the server ended although the page is open")
+	}
+	closePage()
+	time.Sleep(100 * time.Millisecond)
+	closePage = openPage() // reloaded
+	time.Sleep(500 * time.Millisecond)
+	if !runs(url) {
+		t.Fatal("the server ended while the page was reloaded")
+	}
+	closePage()
+	time.Sleep(700 * time.Millisecond)
+	if runs(url) {
+		t.Error("the server still runs after the page was closed")
+	}
+
+	url, _ = start(t)
+	time.Sleep(700 * time.Millisecond)
+	if runs(url) {
+		t.Error("the server waits forever for a page that never comes")
+	}
+}
+
+func TestSetupInTerminal(t *testing.T) {
+	url, code := start(t)
+	key := login(t, url, code)
+	_, got := post(t, url+"/api/terminal", `{"setup":true,"cols":80,"rows":24}`, "X-Throwbox-Key", key)
+	if _, output, _ := strings.Cut(got, "\n"); !strings.HasPrefix(output, "setup|") {
+		t.Errorf("the terminal shows %q", output)
+	}
+}

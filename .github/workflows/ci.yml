@@ -50,4 +50,4 @@ jobs:
       - run: make install
       - run: throwbox --version && tbox --version
       - run: make uninstall
-      - run: test ! -e /usr/local/bin/throwbox && test ! -e /usr/local/bin/tbox
+      - run: test -z "$(find /usr/local -name "*throwbox*" -o -name tbox)"

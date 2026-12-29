@@ -3,8 +3,8 @@
 Run Claude Code in disposable virtual machines, so it can work on its own
 without touching your computer.
 
-**Status:** early development. The command line is complete. The graphical
-interface is still growing.
+**Status:** early development. It works, but networks between boxes are still
+missing.
 
 ## Requirements
 
@@ -43,6 +43,10 @@ So far Throwbox is only tested on Arch Linux.
     sudo make install
     throwbox
 
+The first start leads you through the setup: it checks the requirements above,
+builds the base image and asks for your Claude login. Throwbox is also in the
+start menu now.
+
 `tbox` is a short name for `throwbox`. `sudo make uninstall` removes the program
 again.
 
@@ -54,6 +58,8 @@ the keychain of your desktop:
     claude setup-token
     throwbox login
 
+The setup already asks for it, so you need this only to change the login.
+
 A box gets the token when you open Claude in it, and keeps it only in memory.
 Claude can read it there, though. If you ever suspect that it leaked, revoke it
 in your Claude account; deleting the box is not enough. `throwbox logout`
@@ -61,13 +67,13 @@ removes it from the keychain.
 
 ## In the browser
 
-    throwbox gui
+    throwbox
 
 This opens Throwbox in your browser, with Claude's terminal on the page of each
 box. Drop files on the inbox to copy them there. Only your computer can reach
 the page, and only the browser window that was opened with it. The page runs the
-same commands as described below and shows them at the bottom. Ctrl-C in the
-terminal closes it; your boxes keep running.
+same commands as described below and shows them at the bottom. When you close the
+page, its server ends after half a minute. Your boxes keep running.
 
 ## Boxes
 
@@ -166,13 +172,14 @@ any server on the internet**, so do not give it files that must stay secret.
 
 ## Base image
 
-    make image
+    throwbox image
 
-This downloads Debian 13, installs the tools from `image/packages.txt` and
-Claude Code in a temporary VM, and saves the result in
-`~/.local/share/throwbox/`.
+This builds a new base image, for example to update Claude Code. Boxes that exist
+keep the one they were made from. It downloads Debian 13, installs Claude Code
+and the tools from `image/packages.txt` in a temporary VM, and saves the result
+in `~/.local/share/throwbox/`.
 
-Add your own Debian packages to `image/packages.txt`.
+To add your own Debian packages, edit `image/packages.txt` and run `make image`.
 
 ## Development
 

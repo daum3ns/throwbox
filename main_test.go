@@ -8,6 +8,33 @@ import (
 	"testing"
 )
 
+// TestMain makes sure that no test opens the user's browser or another window.
+func TestMain(m *testing.M) {
+	bin, err := os.MkdirTemp("", "throwbox-test")
+	if err != nil {
+		panic(err)
+	}
+	for _, program := range []string{"xdg-open", "notify-send"} {
+		if err := os.WriteFile(filepath.Join(bin, program), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+			panic(err)
+		}
+	}
+	os.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	os.Unsetenv("DISPLAY")
+	os.Unsetenv("WAYLAND_DISPLAY")
+	code := m.Run()
+	os.RemoveAll(bin)
+	os.Exit(code)
+}
+
+func TestNoBrowserInTests(t *testing.T) {
+	t.Setenv("DISPLAY", ":0")
+	var out bytes.Buffer
+	if code := run(nil, strings.NewReader(""), &out, &out); code != 1 || !strings.Contains(out.String(), "test program") {
+		t.Errorf("code %d: %s", code, out.String())
+	}
+}
+
 func TestRun(t *testing.T) {
 	tests := []struct {
 		name   string

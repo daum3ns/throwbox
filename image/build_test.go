@@ -1,5 +1,5 @@
-// Package image holds the scripts that build the base image.
 // These tests run build.sh with fake tools: no download, no VM.
+
 package image
 
 import (

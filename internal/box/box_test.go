@@ -94,7 +94,7 @@ func setup(t *testing.T) {
 	t.Setenv("FAKE", t.TempDir())
 	write(t, filepath.Join(bin, "throwbox"), "#!/bin/sh\necho \"$*\" >> \"$FAKE/self\"\n", 0o755)
 	executable = func() (string, error) { return filepath.Join(bin, "throwbox"), nil }
-	t.Cleanup(func() { executable = os.Executable })
+	t.Cleanup(func() { executable = Executable })
 	write(t, filepath.Join(bin, "ssh-keygen"), "#!/bin/sh\nfor f; do :; done; echo secret > \"$f\"; echo public > \"$f.pub\"\n", 0o755)
 	write(t, filepath.Join(bin, "xorriso"), "#!/bin/sh\nfor d; do :; done; cat \"$d/user-data\" \"$d/meta-data\" > \"${d%/*}/seed.iso\"\n", 0o755)
 	write(t, filepath.Join(bin, "qemu-img"), "#!/bin/sh\nfor f; do :; done; echo \"$@\" > \"$f\"\n", 0o755)
@@ -183,7 +183,7 @@ func TestCreateRefuses(t *testing.T) {
 		t.Error("accepted no RAM")
 	}
 	t.Setenv("THROWBOX_DATA", t.TempDir())
-	if _, err := Create("no image", Options{CPUs: 1, RAM: 1}); err == nil || !strings.Contains(err.Error(), "make image") {
+	if _, err := Create("no image", Options{CPUs: 1, RAM: 1}); err == nil || !strings.Contains(err.Error(), "throwbox setup") {
 		t.Errorf("err = %v, want a hint to build the image", err)
 	}
 }
@@ -572,5 +572,15 @@ func TestPut(t *testing.T) {
 	}
 	if exists(filepath.Join(Home(), "escape")) {
 		t.Error("the file left the inbox")
+	}
+}
+
+// Two boxes start at once: the other one was faster to switch the network on,
+// so libvirt refuses to do it again.
+func TestNetworkIsAlreadyOn(t *testing.T) {
+	setup(t)
+	t.Setenv("FAIL", "net-start")
+	if _, err := create(t, "second").Start(); err != nil {
+		t.Error(err)
 	}
 }

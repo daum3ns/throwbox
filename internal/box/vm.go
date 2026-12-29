@@ -173,19 +173,30 @@ func (b *Box) Running() (bool, error) { return lists(b.UUID, "list", "--uuid") }
 
 // ensureNetwork makes sure the network of all boxes exists and is on.
 func (b *Box) ensureNetwork() error {
-	if active, err := lists("throwbox", "net-list", "--name"); active || err != nil {
-		return err
+	active := func() bool {
+		on, err := lists("throwbox", "net-list", "--name")
+		return on && err == nil
+	}
+	if active() {
+		return nil
 	}
 	exists, err := lists("throwbox", "net-list", "--all", "--name")
 	if err != nil {
 		return err
 	}
 	if !exists {
-		if err := b.define("net-define", "network"); err != nil {
-			return err
-		}
+		err = b.define("net-define", "network")
 	}
-	_, err = virsh("net-start", "throwbox")
+	if err == nil {
+		_, err = virsh("net-start", "throwbox")
+	}
+	// Another box may have done the same at this moment.
+	for range 20 {
+		if err == nil || active() {
+			return nil
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 	return err
 }
 

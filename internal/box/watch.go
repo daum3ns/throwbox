@@ -241,7 +241,7 @@ func clean(s string, limit int) string {
 // notify shows a message on the desktop. Desktops understand some HTML in the
 // text, so it is escaped.
 func notify(title, body string) error {
-	out, err := exec.Command("notify-send", "--app-name=Throwbox", "--icon=utilities-terminal",
+	out, err := exec.Command("notify-send", "--app-name=Throwbox", "--icon=throwbox",
 		"--", title, html.EscapeString(body)).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("notify-send: %w: %s", err, out)
@@ -249,9 +249,17 @@ func notify(title, body string) error {
 	return nil
 }
 
-// executable finds this program. Tests replace it, or they would start
-// themselves over and over.
-var executable = os.Executable
+// Executable finds this program, to start it again. It refuses test programs:
+// they would run their tests over and over.
+func Executable() (string, error) {
+	path, err := os.Executable()
+	if err == nil && strings.HasSuffix(path, ".test") {
+		err = errors.New("a test program must not start itself")
+	}
+	return path, err
+}
+
+var executable = Executable // tests use a stand-in
 
 // startWatch starts Watch in the background.
 func (b *Box) startWatch() error {

@@ -18,8 +18,10 @@ import (
 	"text/tabwriter"
 	"time"
 
+	"throwbox/image"
 	"throwbox/internal/box"
 	"throwbox/internal/gui"
+	"throwbox/internal/setup"
 )
 
 // version is set by the Makefile.
@@ -28,7 +30,9 @@ var version = "dev"
 const usage = `Throwbox runs Claude Code in disposable virtual machines.
 
 Usage:
-  throwbox gui                             open Throwbox in the browser
+  throwbox                                 open Throwbox in the browser
+  throwbox setup                           prepare this PC, once
+  throwbox image                           build the base image again
   throwbox login                           store your Claude login, once
   throwbox logout                          remove it again
   throwbox new NAME [--cpus 4] [--ram 4]   create and start a box
@@ -79,8 +83,11 @@ func (e usageError) Error() string { return e.message }
 // run executes one command and returns the exit code.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprint(stdout, usage)
-		return 0
+		if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
+			fmt.Fprint(stdout, usage)
+			return 0
+		}
+		args = []string{"gui"}
 	}
 	var err error
 	switch name, args := args[0], args[1:]; name {
@@ -104,6 +111,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = cmdLogout(args, stdout)
 	case "delete":
 		err = cmdDelete(args, stdin, stdout)
+	case "setup":
+		err = cmdSetup(args, stdin, stdout)
+	case "image":
+		if _, err = parse(newFlags(), args, 0); err == nil {
+			err = image.Build()
+		}
 	case "gui":
 		err = cmdGUI(args, stdout)
 	case "stats":
@@ -405,7 +418,7 @@ func cmdLogin(args []string, stdin io.Reader, stdout io.Writer) error {
 	}
 	fmt.Fprint(stdout, `Run "claude setup-token" in another terminal and log in there.
 Paste the token here (it stays invisible) and press Enter: `)
-	token, err := readHidden(stdin)
+	token, err := readHidden(stdin, bufio.NewReader(stdin))
 	fmt.Fprintln(stdout)
 	if err != nil {
 		return err
@@ -428,14 +441,40 @@ func cmdLogout(args []string, stdout io.Writer) error {
 	return nil
 }
 
+func cmdSetup(args []string, stdin io.Reader, stdout io.Writer) error {
+	flags := newFlags()
+	check := flags.Bool("check", false, "") // only say whether it is needed
+	if _, err := parse(flags, args, 0); err != nil {
+		return err
+	}
+	lines := bufio.NewReader(stdin)
+	s := setup.System{
+		Problems: setup.Problems, HasImage: box.HasBaseImage, BuildImage: image.Build,
+		LoggedIn: func() bool { return box.LoggedIn() == nil }, SaveToken: box.SaveToken, Firewall: setup.Firewall,
+		ReadLine: func(hidden bool) (string, error) {
+			if hidden {
+				return readHidden(stdin, lines)
+			}
+			return lines.ReadString('\n')
+		},
+	}
+	if !*check {
+		return s.Run(stdout)
+	}
+	if !s.Ready() {
+		return errors.New("please run: throwbox setup")
+	}
+	return nil
+}
+
 // readHidden reads one line. In a terminal, it hides what is typed.
-func readHidden(stdin io.Reader) (string, error) {
+func readHidden(stdin io.Reader, lines *bufio.Reader) (string, error) {
 	stty := func(option string) error {
 		cmd := exec.Command("stty", option)
 		cmd.Stdin = stdin
 		return cmd.Run()
 	}
-	if file, ok := stdin.(*os.File); ok && stty("-echo") == nil {
+	if _, ok := stdin.(*os.File); ok && stty("-echo") == nil {
 		defer stty("echo")
 		stop := make(chan os.Signal, 1)
 		signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
@@ -446,9 +485,8 @@ func readHidden(stdin io.Reader) (string, error) {
 				os.Exit(130)
 			}
 		}()
-		stdin = file
 	}
-	line, err := bufio.NewReader(stdin).ReadString('\n')
+	line, err := lines.ReadString('\n')
 	if err != nil && line == "" {
 		return "", errors.New("no token was entered")
 	}
@@ -599,14 +637,14 @@ func cmdGUI(args []string, stdout io.Writer) error {
 	if _, err := parse(newFlags(), args, 0); err != nil {
 		return err
 	}
-	self, err := os.Executable()
+	self, err := box.Executable() // before the browser is opened
 	if err != nil {
 		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return gui.Serve(ctx, self, func(url string) {
-		fmt.Fprintf(stdout, "Throwbox is open in your browser. If not, open this address once:\n%s\nCtrl-C closes it. Your boxes keep running.\n", url)
+		fmt.Fprintf(stdout, "Throwbox is open in your browser. If not, open this address once:\n%s\nIt ends when you close the page, or with Ctrl-C. Your boxes keep running.\n", url)
 		exec.Command("xdg-open", url).Start()
 	})
 }

@@ -1,5 +1,7 @@
 PREFIX ?= /usr/local
 BIN = $(DESTDIR)$(PREFIX)/bin
+MENU = $(DESTDIR)$(PREFIX)/share/applications/throwbox.desktop
+ICON = $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/throwbox.svg
 VERSION = $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 
 .PHONY: build image test test-e2e check install uninstall clean
@@ -12,7 +14,7 @@ image:
 	image/build.sh
 
 test:
-	go test ./...
+	go test -timeout 60s ./...
 
 # Starts real VMs. Needs KVM and the base image.
 test-e2e: build
@@ -31,9 +33,12 @@ install:
 	install -Dm755 throwbox $(BIN)/throwbox
 	@# Short name, unless another program already uses it.
 	test -e $(BIN)/tbox || ln -s throwbox $(BIN)/tbox
+	install -Dm644 desktop/throwbox.svg $(ICON)
+	install -Dm644 desktop/throwbox.desktop $(MENU)
+	sed -i "s#@BIN@#$(PREFIX)/bin#" $(MENU)
 
 uninstall:
-	rm -f $(BIN)/throwbox
+	rm -f $(BIN)/throwbox $(MENU) $(ICON)
 	if [ "$$(readlink $(BIN)/tbox)" = throwbox ]; then rm $(BIN)/tbox; fi
 
 clean:

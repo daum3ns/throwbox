@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -29,7 +30,7 @@ var web embed.FS
 
 // allowed are the commands the page may run. "attach" needs a
 // terminal, see terminal.go, and "put" a file, see inbox.
-var allowed = []string{"new", "list", "start", "stop", "delete", "open", "port", "usage", "limit", "stats"}
+var allowed = []string{"new", "list", "start", "stop", "delete", "open", "port", "usage", "limit", "stats", "setup"}
 
 type server struct {
 	program string // the throwbox command
@@ -40,16 +41,22 @@ type server struct {
 	code string // opens the page once, see login
 
 	terminals sync.Map // ID: *os.File, see terminal.go
+
+	visitors int         // open pages and running commands, see visit
+	leave    *time.Timer // ends the server when nobody is left
 }
 
 // Serve starts the server and calls open with the address of the page. It
-// runs until ctx ends.
+// runs until ctx ends or the page has been closed for a while.
 func Serve(ctx context.Context, program string, open func(url string)) error {
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		return err
 	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	s := &server{program: program, host: listener.Addr().String(), key: rand.Text(), code: rand.Text()}
+	s.leave = time.AfterFunc(arriveTime, cancel)
 	web := &http.Server{Handler: s.handler(), ReadHeaderTimeout: 5 * time.Second}
 	go func() {
 		<-ctx.Done()
@@ -72,6 +79,7 @@ func (s *server) handler() http.Handler {
 	mux.Handle("GET /", http.FileServerFS(files))
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.Handle("POST /api/run", s.withKey(s.run))
+	mux.Handle("POST /api/here", s.withKey(s.here))
 	mux.Handle("POST /api/inbox/{box}/{name}", s.withKey(s.inbox))
 	mux.Handle("POST /api/terminal", s.withKey(s.openTerminal))
 	mux.Handle("POST /api/terminal/{id}/input", s.withKey(s.typeInto))
@@ -91,6 +99,33 @@ func (s *server) handler() http.Handler {
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// The browser needs time to start, and a page is away for a moment when it is
+// reloaded.
+var arriveTime, leaveTime = 2 * time.Minute, 30 * time.Second
+
+// visit counts something that keeps the server running, until done is called.
+func (s *server) visit() (done func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.visitors++
+	s.leave.Stop()
+	return func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if s.visitors--; s.visitors == 0 {
+			s.leave.Reset(leaveTime)
+		}
+	}
+}
+
+// here is a request that stays open as long as the page.
+func (s *server) here(w http.ResponseWriter, r *http.Request) {
+	defer s.visit()()
+	io.Copy(io.Discard, r.Body)
+	http.NewResponseController(w).Flush()
+	<-r.Context().Done()
 }
 
 // login exchanges the code from the address for the key. The code works only
@@ -151,6 +186,7 @@ func (s *server) inbox(w http.ResponseWriter, r *http.Request) {
 
 // runCommand returns what a command printed.
 func (s *server) runCommand(w http.ResponseWriter, cmd *exec.Cmd) {
+	defer s.visit()()
 	var out, problem bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &problem
 	err := cmd.Run()

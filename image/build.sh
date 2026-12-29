@@ -12,7 +12,7 @@ here=$(dirname "$(readlink -f "$0")")
 data=${THROWBOX_DATA:-${XDG_DATA_HOME:-$HOME/.local/share}/throwbox}
 kvm=${THROWBOX_KVM:-/dev/kvm}    # changed only by the tests
 url=https://cloud.debian.org/images/cloud/trixie/latest
-debian=debian-13-genericcloud-amd64.qcow2
+debian="debian-13-genericcloud-amd64.qcow2"
 log=$data/build.log          # output of provision.sh
 boot_log=$data/boot.log      # messages of the VM itself
 

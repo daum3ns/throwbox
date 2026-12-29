@@ -1,0 +1,11 @@
+# Dependabot suggests updates as pull requests, and the CI tests them.
+# There are no Go dependencies, so only the pinned actions need it.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: daily
+    groups:
+      actions: # all updates in one pull request
+        patterns: ["*"]

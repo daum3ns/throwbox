@@ -35,12 +35,17 @@ Usage:
       --start TEXT                         Claude begins with this at once
       --win TEXT                           Claude works until this is met
       --limit 500k                         tokens per day, see below
+      --put FILE                           copy this into the inbox first; can be
+                                           used several times
+      --later                              only create it, "start" begins
   throwbox list [--json]                   show all boxes
-  throwbox start NAME                      switch a box on
+  throwbox start NAME                      switch a box on; Claude goes on if it was
+                                           interrupted
   throwbox stop NAME                       shut a box down, its disk stays
   throwbox stop --all                      shut all boxes down
   throwbox attach NAME                     open Claude in a box
   throwbox shell NAME [COMMAND]            open a shell in a box
+  throwbox put NAME FILE                   copy a file into the inbox
   throwbox open NAME                       show the outbox in the file manager
   throwbox stats [--json]                  CPU and RAM of running boxes
   throwbox usage [--json]                  tokens per box
@@ -89,6 +94,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = cmdAttach(args)
 	case "shell":
 		err = cmdShell(args)
+	case "put":
+		err = cmdPut(args, stdin, stdout)
 	case "open":
 		err = cmdOpen(args)
 	case "login":
@@ -152,7 +159,7 @@ func parse(flags *flag.FlagSet, args []string, n int) ([]string, error) {
 	case len(plain) == 0 && n > 0:
 		return nil, usageError{"the name of the box is missing"}
 	case len(plain) < n:
-		return nil, usageError{"the port is missing, for example 22"}
+		return nil, usageError{"something is missing after the name of the box"}
 	case len(plain) > n:
 		return nil, usageError{fmt.Sprintf("unexpected %q (names with spaces need quotes)", plain[n])}
 	}
@@ -168,6 +175,12 @@ func cmdNew(args []string, stdout io.Writer) error {
 	start := flags.String("start", "", "")
 	win := flags.String("win", "", "")
 	limitText := flags.String("limit", "off", "")
+	later := flags.Bool("later", false, "")
+	var files []string
+	flags.Func("put", "", func(file string) error {
+		files = append(files, file)
+		return nil
+	})
 	names, err := parse(flags, args, 1)
 	if err != nil {
 		return err
@@ -176,9 +189,13 @@ func cmdNew(args []string, stdout io.Writer) error {
 	if err != nil {
 		return usageError{err.Error()}
 	}
-	hasTask := strings.TrimSpace(*start+*win) != ""
-	if hasTask {
+	if strings.TrimSpace(*start+*win) != "" {
 		if err := box.LoggedIn(); err != nil {
+			return err
+		}
+	}
+	for _, file := range files { // before there is a box
+		if err := checkFile(file); err != nil {
 			return err
 		}
 	}
@@ -186,18 +203,31 @@ func cmdNew(args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "Created %q, starting it ...\n", b.Name)
-	if err := b.Start(); err != nil {
-		return err
-	}
-	if hasTask {
-		if err := b.StartTask(); err != nil {
+	for _, file := range files {
+		if err := putFile(b, file, "", stdout); err != nil {
 			return err
 		}
-		fmt.Fprintf(stdout, "Claude is working. You get a notification when it is done.\nWatch it:  throwbox attach %s\nResults:   %s (throwbox open %s)\n", b.ID, b.Outbox(), b.ID)
+	}
+	if *later {
+		fmt.Fprintf(stdout, "Created. Start it with: throwbox start %s\n", b.ID)
 		return nil
 	}
-	fmt.Fprintf(stdout, "Ready.\nOpen Claude:  throwbox attach %s\nResults:      %s (throwbox open %s)\n", b.ID, b.Outbox(), b.ID)
+	fmt.Fprintf(stdout, "Created %q, starting it ...\n", b.Name)
+	return begin(b, stdout)
+}
+
+// begin starts a box and says how to go on.
+func begin(b *box.Box, stdout io.Writer) error {
+	working, err := b.Start()
+	if err != nil {
+		return err
+	}
+	if working {
+		fmt.Fprintf(stdout, "Claude is working. You get a notification when it is done.\nWatch it:     throwbox attach %s\n", b.ID)
+	} else {
+		fmt.Fprintf(stdout, "Ready.\nOpen Claude:  throwbox attach %s\n", b.ID)
+	}
+	fmt.Fprintf(stdout, "Results:      %s (throwbox open %s)\n", b.Outbox(), b.ID)
 	return nil
 }
 
@@ -276,14 +306,13 @@ func cmdPower(action string, args []string, stdout io.Writer) error {
 		return err
 	}
 	if action == "start" {
-		err = b.Start()
-	} else {
-		err = b.Stop()
+		return begin(b, stdout)
 	}
-	if err == nil {
-		fmt.Fprintf(stdout, "%q is %s.\n", b.Name, map[string]string{"start": "running", "stop": "stopped"}[action])
+	if err := b.Stop(); err != nil {
+		return err
 	}
-	return err
+	fmt.Fprintf(stdout, "%q is stopped.\n", b.Name)
+	return nil
 }
 
 func cmdAttach(args []string) error {
@@ -307,6 +336,55 @@ func cmdShell(args []string) error {
 		return err
 	}
 	return b.Shell(args[1:])
+}
+
+func cmdPut(args []string, stdin io.Reader, stdout io.Writer) error {
+	flags := newFlags()
+	as := flags.String("as", "", "") // needed if the file is "-", the standard input
+	names, err := parse(flags, args, 2)
+	if err != nil {
+		return err
+	}
+	b, err := box.Find(names[0])
+	if err != nil {
+		return err
+	}
+	if names[1] != "-" {
+		if err := checkFile(names[1]); err != nil {
+			return err
+		}
+		return putFile(b, names[1], *as, stdout)
+	}
+	name, err := b.Put(*as, stdin)
+	if err == nil {
+		fmt.Fprintf(stdout, "In the inbox: %s\n", name)
+	}
+	return err
+}
+
+func checkFile(path string) error {
+	info, err := os.Stat(path)
+	if err == nil && !info.Mode().IsRegular() {
+		err = fmt.Errorf("%s is not a file", path)
+	}
+	return err
+}
+
+// putFile copies a file into the inbox, under another name if there is one.
+func putFile(b *box.Box, path, as string, stdout io.Writer) error {
+	file, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	if as == "" {
+		as = path
+	}
+	name, err := b.Put(as, file)
+	if err == nil {
+		fmt.Fprintf(stdout, "In the inbox: %s\n", name)
+	}
+	return err
 }
 
 func cmdOpen(args []string) error {

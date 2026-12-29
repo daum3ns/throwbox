@@ -27,8 +27,8 @@ import (
 //go:embed web
 var web embed.FS
 
-// allowed are the commands the page may run. "attach" and "shell" are not
-// among them, because they need a terminal.
+// allowed are the commands the page may run. "attach" needs a
+// terminal, see terminal.go, and "put" a file, see inbox.
 var allowed = []string{"new", "list", "start", "stop", "delete", "open", "port", "usage", "limit", "stats"}
 
 type server struct {
@@ -38,6 +38,8 @@ type server struct {
 
 	mu   sync.Mutex
 	code string // opens the page once, see login
+
+	terminals sync.Map // ID: *os.File, see terminal.go
 }
 
 // Serve starts the server and calls open with the address of the page. It
@@ -70,6 +72,10 @@ func (s *server) handler() http.Handler {
 	mux.Handle("GET /", http.FileServerFS(files))
 	mux.HandleFunc("POST /api/login", s.login)
 	mux.Handle("POST /api/run", s.withKey(s.run))
+	mux.Handle("POST /api/inbox/{box}/{name}", s.withKey(s.inbox))
+	mux.Handle("POST /api/terminal", s.withKey(s.openTerminal))
+	mux.Handle("POST /api/terminal/{id}/input", s.withKey(s.typeInto))
+	mux.Handle("POST /api/terminal/{id}/size", s.withKey(s.resize))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; "+
@@ -128,7 +134,23 @@ func (s *server) run(w http.ResponseWriter, r *http.Request) {
 	// Not tied to the request: closing the page must not cut off a command.
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, s.program, request.Args...)
+	s.runCommand(w, exec.CommandContext(ctx, s.program, request.Args...))
+}
+
+// inbox passes a dropped file on to "throwbox put".
+func (s *server) inbox(w http.ResponseWriter, r *http.Request) {
+	if !boxID.MatchString(r.PathValue("box")) {
+		http.Error(w, "which box?", http.StatusBadRequest)
+		return
+	}
+	// Tied to the request: half a file is removed when the page is closed.
+	cmd := exec.CommandContext(r.Context(), s.program, "put", "--as="+r.PathValue("name"), r.PathValue("box"), "-")
+	cmd.Stdin = r.Body
+	s.runCommand(w, cmd)
+}
+
+// runCommand returns what a command printed.
+func (s *server) runCommand(w http.ResponseWriter, cmd *exec.Cmd) {
 	var out, problem bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &problem
 	err := cmd.Run()

@@ -1,13 +1,16 @@
 package gui
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -17,7 +20,19 @@ import (
 func start(t *testing.T) (url, code string) {
 	t.Helper()
 	program := filepath.Join(t.TempDir(), "throwbox")
-	script := "#!/bin/sh\n[ \"$1\" = stop ] && echo 'throwbox: no luck' >&2 && exit 1\nprintf '%s|' \"$@\"\n"
+	script := `#!/bin/sh
+case $1 in
+stop) echo 'throwbox: no luck' >&2; exit 1 ;;
+put) printf '%s|' "$@"; cat ;;
+attach)
+    echo "pid $$ size $(stty size)"
+    while read -r line; do
+        [ "$line" = end ] && exit
+        echo "got $line size $(stty size)"
+    done ;;
+*) printf '%s|' "$@" ;;
+esac
+`
 	if err := os.WriteFile(program, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -82,7 +97,7 @@ func TestRun(t *testing.T) {
 			t.Errorf("%s = %d %s, want %s", body, status, got, want)
 		}
 	}
-	for _, body := range []string{`{"args":[]}`, `{"args":["attach","x"]}`, `{"args":["shell","x","rm"]}`, `{"args":["login"]}`, `{"args":["gui"]}`, `oops`} {
+	for _, body := range []string{`{"args":[]}`, `{"args":["attach","x"]}`, `{"args":["shell","x","rm"]}`, `{"args":["login"]}`, `{"args":["put","x","/etc/passwd"]}`, `{"args":["gui"]}`, `oops`} {
 		if status, _ := post(t, url+"/api/run", body, "X-Throwbox-Key", key); status < 400 {
 			t.Errorf("the page may run %s", body)
 		}
@@ -126,9 +141,89 @@ func TestOnlyThePageGetsIn(t *testing.T) {
 	}
 }
 
+func TestInbox(t *testing.T) {
+	url, code := start(t)
+	key := login(t, url, code)
+	_, got := post(t, url+"/api/inbox/my-box/a%20%2F..%2Fb.md", "content", "X-Throwbox-Key", key)
+	if want := `{"error":"","ok":true,"out":"put|--as=a /../b.md|my-box|-|content"}`; strings.TrimSpace(got) != want {
+		t.Errorf("got %s, want %s", got, want)
+	}
+	if status, _ := post(t, url+"/api/inbox/--as=x/b", "x", "X-Throwbox-Key", key); status != 400 {
+		t.Errorf("accepted an option as the box: %d", status)
+	}
+	if status, _ := post(t, url+"/api/inbox/my-box/b", "x"); status != 403 {
+		t.Errorf("without a key: %d", status)
+	}
+}
+
+func TestTerminal(t *testing.T) {
+	url, code := start(t)
+	key := login(t, url, code)
+	for body, want := range map[string]int{
+		`{"box":"--help","cols":80,"rows":24}`: 400, `{"box":"","cols":80,"rows":24}`: 400,
+		`{"box":"x","cols":0,"rows":24}`: 500, `{"box":"x","cols":80,"rows":60000}`: 500,
+	} {
+		if status, _ := post(t, url+"/api/terminal", body, "X-Throwbox-Key", key); status != want {
+			t.Errorf("%s = %d, want %d", body, status, want)
+		}
+	}
+	open := func() (lines *bufio.Scanner, base string, pid int, closePage func()) {
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		r, _ := http.NewRequestWithContext(ctx, "POST", url+"/api/terminal", strings.NewReader(`{"box":"x","cols":80,"rows":24}`))
+		r.Header.Set("X-Throwbox-Key", key)
+		response, err := http.DefaultClient.Do(r)
+		if err != nil || response.StatusCode != 200 {
+			t.Fatalf("open: %v %v", response, err)
+		}
+		t.Cleanup(func() { response.Body.Close() })
+		lines = bufio.NewScanner(response.Body)
+		lines.Scan()
+		base = url + "/api/terminal/" + lines.Text()
+		lines.Scan()
+		if n, _ := fmt.Sscanf(lines.Text(), "pid %d size 24 80", &pid); n != 1 {
+			t.Fatalf("first line %q", lines.Text())
+		}
+		return lines, base, pid, cancel
+	}
+	expect := func(lines *bufio.Scanner, want string) {
+		t.Helper()
+		for lines.Scan() {
+			if lines.Text() == want {
+				return
+			}
+		}
+		t.Errorf("the terminal ended before %q", want)
+	}
+
+	lines, base, _, _ := open()
+	post(t, base+"/size", `{"cols":100,"rows":30}`, "X-Throwbox-Key", key)
+	post(t, base+"/input", "héllo\n", "X-Throwbox-Key", key)
+	expect(lines, "got héllo size 30 100")
+	if status, _ := post(t, base+"/input", "x\n"); status != 403 {
+		t.Errorf("typed without a key: %d", status)
+	}
+	post(t, base+"/input", "end\n", "X-Throwbox-Key", key)
+	for lines.Scan() { // until the program has ended
+	}
+	if status, _ := post(t, base+"/input", "x\n", "X-Throwbox-Key", key); status != 404 {
+		t.Errorf("the closed terminal answers %d", status)
+	}
+
+	_, _, pid, closePage := open()
+	closePage()
+	for range 100 {
+		if syscall.Kill(pid, 0) != nil {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Error("the program runs on after the page was closed")
+}
+
 func TestPage(t *testing.T) {
 	url, _ := start(t)
-	for path, want := range map[string]string{"/": "<title>Throwbox</title>", "/app.js": "use strict", "/style.css": "--card"} {
+	for path, want := range map[string]string{"/": "<title>Throwbox</title>", "/app.js": "use strict", "/style.css": "--card", "/xterm/addon-fit.js": "FitAddon"} {
 		response, err := http.Get(url + path)
 		if err != nil {
 			t.Fatal(err)

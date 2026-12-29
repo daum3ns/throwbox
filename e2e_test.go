@@ -137,7 +137,7 @@ say() {
     echo "{\"type\":\"assistant\",\"timestamp\":\"$(date -u +%FT%T)\",\"message\":{\"id\":\"$1\",\"stop_reason\":\"$2\",\"usage\":{\"output_tokens\":$3}}}" >> "$log"
 }
 say m1 tool_use 900
-echo started > ~/outbox/started
+echo "started $*" > ~/outbox/started
 while IFS= read -r line; do
     case $line in
     more) say m2 tool_use 200 ;;
@@ -164,8 +164,14 @@ done`)
 	if out := e.must("limit", e.name, "off"); !strings.Contains(out, "no daily limit") {
 		t.Errorf("limit: %s", out)
 	}
-	if out := e.must("list"); !strings.Contains(out, "stopped") {
-		t.Errorf("list: %s", out)
+	// Claude was interrupted by the limit, so it goes on by itself.
+	os.Remove(e.folder("outbox", "started"))
+	if out := e.must("start", e.name); !strings.Contains(out, "Claude is working") {
+		t.Errorf("start: %s", out)
+	}
+	time.Sleep(time.Second)
+	if got, _ := os.ReadFile(e.folder("outbox", "started")); !strings.HasSuffix(strings.TrimSpace(string(got)), "--continue -- The box was restarted. Continue where you left off.") {
+		t.Errorf("Claude started with %q", got)
 	}
 }
 
@@ -175,12 +181,33 @@ func TestE2E(t *testing.T) {
 	home, name, id, folder := e.home, e.name, e.id, e.folder
 	tbox, must, inside, noted := e.run, e.must, e.inside, e.noted
 
-	must("new", name, "--ram", "2", "--cpus", "2", "--start", "Say \"hi\" for $5", "--win", "It's done")
+	idea := filepath.Join(t.TempDir(), "idea.md")
+	if err := os.WriteFile(idea, []byte("a game"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Somebody opens Claude while the box is still starting, like the page does.
+	// The start instructions must not get lost.
+	go func() {
+		for range 300 {
+			if out, _ := tbox("list"); strings.Contains(out, "running") {
+				early := exec.Command("script", "-qec", "./throwbox attach '"+name+"'", "/dev/null")
+				early.Env = e.variables
+				if early.Start() == nil {
+					time.AfterFunc(20*time.Second, func() { early.Process.Kill() })
+					early.Wait()
+				}
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	}()
+	must("new", name, "--put", idea, "--ram", "2", "--cpus", "2", "--start", "Say \"hi\" for $5", "--win", "It's done")
 	if out := must("list"); !strings.Contains(out, "running") {
 		t.Errorf("list: %s", out)
 	}
 	for command, want := range map[string]string{
 		"id -un":                         "claude",
+		"cat inbox/idea.md":              "a game",
 		"sudo id -un":                    "root",
 		"hostname":                       id,
 		"nproc":                          "2",
@@ -279,6 +306,9 @@ func TestE2E(t *testing.T) {
 	// The real Claude Code started by itself. The token is not valid, so it
 	// reports an error, and the goal stays open. This costs nothing.
 	noted(name + ": Claude stopped with an error")
+	if got := inside(`grep -h '"type":"user"' .claude/projects/-home-claude-work/*.jsonl | head -1 | grep -c 'Say .*hi'`); got != "1" {
+		t.Error("Claude did not begin with its instructions")
+	}
 	if out := must("list"); !strings.Contains(out, "[ ] It's done") {
 		t.Errorf("list: %s", out)
 	}
@@ -288,6 +318,14 @@ func TestE2E(t *testing.T) {
 		t.Errorf("list: %s", out)
 	}
 	inside("tmux kill-server; rm -r .claude/projects")
+
+	// A terminal opens at once.
+	start := time.Now()
+	terminal := exec.Command("script", "-qec", "./throwbox shell '"+name+"'", "/dev/null")
+	terminal.Env, terminal.Stdin = e.variables, strings.NewReader("exit\n")
+	if err := terminal.Run(); err != nil || time.Since(start) > 3*time.Second {
+		t.Errorf("a terminal took %v, %v", time.Since(start), err)
+	}
 
 	// Claude gets the token and its instructions, and keeps working after the
 	// terminal is closed. A small program plays Claude, and another one the
@@ -329,6 +367,9 @@ func TestE2E(t *testing.T) {
 		t.Errorf("Claude does not continue its conversation: %q", got)
 	}
 	shared()
+	if got := inside("curl -s -o /dev/null -m 8 -w '%{http_code}' https://example.com || true"); got != "200" {
+		t.Errorf("no internet after a restart: %s", got)
+	}
 	if got := inside("cat note"); got != "still here" {
 		t.Errorf("note = %q", got)
 	}

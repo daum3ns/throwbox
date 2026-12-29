@@ -66,20 +66,21 @@ func secretTool(input string, args ...string) (string, error) {
 const claudeSetup = `set -e
 umask 077
 sudo install -d -o claude -g claude -m 700 /run/throwbox
-printf %%s %s > /run/throwbox/token
-printf %%s %s > /run/throwbox/prompt.md
-printf %%s %s > /run/throwbox/task
-cat > /run/throwbox/start.sh <<'END'
+# Claude may be starting right now, so no file is ever empty or half written.
+save() { cat > "/run/throwbox/$1.new" && mv "/run/throwbox/$1.new" "/run/throwbox/$1"; }
+printf %%s %s | save token
+printf %%s %s | save prompt.md
+task=%s
+[ -z "$task" ] || printf %%s "$task" | save task
+save start.sh <<'END'
 cd ~/work
 export CLAUDE_CODE_OAUTH_TOKEN=$(cat /run/throwbox/token)
 options=(--dangerously-skip-permissions --append-system-prompt-file /run/throwbox/prompt.md)
-task=$(cat /run/throwbox/task)
-if [ -n "$task" ]; then
-    rm /run/throwbox/task
-    exec claude "${options[@]}" -- "$task"
-fi
 if ls ~/.claude/projects/-home-claude-work/*.jsonl > /dev/null 2>&1; then
     options+=(--continue)
+fi
+if mv /run/throwbox/task /run/throwbox/task.given 2> /dev/null; then # only once
+    options+=(-- "$(cat /run/throwbox/task.given)")
 fi
 exec claude "${options[@]}"
 END
@@ -100,6 +101,7 @@ set -g status-left-length 45
 set -g status-right ' Ctrl-b d: leave, Claude keeps working '
 set -g status-right-length 45
 set -g window-status-current-format ''
+set -g status-style 'bg=default,fg=colour245'
 END
 `
 
@@ -116,22 +118,62 @@ func LoggedIn() error {
 // Claude opens Claude Code in the terminal. It keeps working when the terminal
 // is closed, and the next call shows it again.
 func (b *Box) Claude() error {
-	if err := b.prepareClaude(""); err != nil {
+	unlock, err := b.lock() // waits until a start is finished
+	if err != nil {
+		return err
+	}
+	if b.Waiting {
+		_, err = b.begin()
+	}
+	if err == nil {
+		err = b.prepareClaude("")
+	}
+	unlock()
+	if err != nil {
 		return err
 	}
 	return b.terminal("-t", session+" bash /run/throwbox/start.sh")
 }
 
-// StartTask lets Claude begin with the start instructions and the win
-// condition, without a terminal.
-func (b *Box) StartTask() error {
-	if err := b.prepareClaude(b.task()); err != nil {
-		return err
+// Start switches the box on. Claude begins with its start instructions, or goes
+// on with its work if the last stop interrupted it. It reports whether it works.
+func (b *Box) Start() (working bool, err error) {
+	unlock, err := b.lock()
+	if err != nil {
+		return false, err
 	}
-	if out, err := b.ssh(session + " -d -x 120 -y 40 bash /run/throwbox/start.sh").CombinedOutput(); err != nil {
-		return fmt.Errorf("could not start Claude: %w: %s", err, strings.TrimSpace(string(out)))
+	defer unlock()
+	if b.nextMessage() != "" {
+		if err := LoggedIn(); err != nil {
+			return false, err
+		}
 	}
-	return nil
+	if err := b.start(); err != nil {
+		return false, err
+	}
+	return b.begin()
+}
+
+// begin gives Claude its next message. The caller holds the lock, so the start
+// instructions are never lost or given twice, no matter who comes first:
+// "start", or "attach" from a page that is already open.
+func (b *Box) begin() (working bool, err error) {
+	message := b.nextMessage()
+	if message == "" || b.ssh("tmux has-session -t claude").Run() == nil {
+		message = "" // nothing to say, or Claude is already at it
+	} else {
+		if err := b.prepareClaude(message); err != nil {
+			return false, err
+		}
+		if out, err := b.ssh(session + " -d -x 120 -y 40 bash /run/throwbox/start.sh").CombinedOutput(); err != nil {
+			return false, fmt.Errorf("could not start Claude: %w: %s", err, strings.TrimSpace(string(out)))
+		}
+	}
+	if b.Waiting {
+		b.Waiting = false
+		err = b.save()
+	}
+	return message != "", err
 }
 
 func (b *Box) prepareClaude(task string) error {

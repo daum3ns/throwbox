@@ -22,6 +22,7 @@ const (
 	logTool     = `{"type":"assistant","message":{"stop_reason":"tool_use","content":[{"type":"tool_use"}]}}`
 	logEnd      = `{"type":"assistant","message":{"stop_reason":"end_turn","content":[{"type":"text","text":"Bye"}]}}`
 	logError    = `{"type":"assistant","isApiErrorMessage":true,"message":{"stop_reason":"stop_sequence","content":[{"type":"text","text":"401"}]}}`
+	logStop     = `{"type":"user","message":{"content":[{"type":"text","text":"[Request interrupted by user]"}]}}`
 	logSubagent = `{"type":"assistant","isSidechain":true,"message":{"stop_reason":"end_turn","content":[]}}`
 )
 
@@ -32,15 +33,17 @@ func TestWatchScript(t *testing.T) {
 		want        string
 	}{
 		{"nothing yet", nil, nil, ""},
-		{"goal met", nil, []string{logUser, logGoal, logTool, logNotYet, logEnd, logMet}, "goal met"},
-		{"cleared after an error", nil, []string{logUser, logGoal, logError, logCleared}, "goal stopped:failed:401"},
-		{"goal not met", nil, []string{logUser, logGoal, logEnd, logNotYet}, "goal stopped:Bye"},
-		{"finished without a goal", nil, []string{logUser, logEnd}, "stopped:Bye"},
-		{"long command", nil, []string{logUser, logTool}, ""},
-		{"only a subagent finished", nil, []string{logUser, logTool, logSubagent}, ""},
-		{"working again", nil, []string{logEnd, logUser}, ""},
+		{"goal met", nil, []string{logUser, logGoal, logTool, logNotYet, logEnd, logMet}, "working goal met"},
+		{"cleared after an error", nil, []string{logUser, logGoal, logError, logCleared}, "working goal stopped:failed:401"},
+		{"goal not met", nil, []string{logUser, logGoal, logEnd, logNotYet}, "working goal stopped:Bye"},
+		{"finished without a goal", nil, []string{logUser, logEnd}, "working stopped:Bye"},
+		{"long command", nil, []string{logUser, logTool}, "working"},
+		{"interrupted by the user", nil, []string{logUser, logTool, logStop}, "working idle"},
+		{"only a subagent finished", nil, []string{logUser, logTool, logSubagent}, "working"},
+		{"working again", nil, []string{logEnd, logUser}, "working"},
+		{"old work is not new", []string{logUser, logTool}, nil, ""},
 		{"all is old", []string{logUser, logGoal, logEnd, logMet}, nil, "goal:old met:old"},
-		{"new after old", []string{logUser, logEnd}, []string{logUser, logEnd}, "stopped:Bye"},
+		{"new after old", []string{logUser, logEnd}, []string{logUser, logEnd}, "working stopped:Bye"},
 		{"broken line", nil, []string{"{oops", logEnd}, "stopped:Bye"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -170,16 +173,111 @@ func TestTask(t *testing.T) {
 	if err := SaveToken(testToken); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.Start(); err != nil {
-		t.Fatal(err)
+	if working, err := b.Start(); err != nil || !working {
+		t.Fatalf("the first start begins the task: %v, %v", working, err)
 	}
-	if err := b.StartTask(); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(fake("ssh-input"), bashQuote("/goal It's \"$HOME\"\n\nDone when: ok")) {
+	if !strings.Contains(fake("ssh-input"), "task="+bashQuote("/goal It's \"$HOME\"\n\nDone when: ok")) {
 		t.Error("the box did not get its task")
+	}
+	if err := b.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if b, err = Find("go"); err != nil {
+		t.Fatal(err)
+	}
+	if working, err := b.Start(); err != nil || working || strings.Count(fake("ssh-input"), "Done when: ok") != 1 {
+		t.Errorf("the second start must not begin again: %v, %v", working, err)
 	}
 	if !strings.Contains(fake("self"), "watch go") {
 		t.Error("nobody watches the box")
+	}
+}
+
+// The page opens Claude as soon as the box runs. Whoever comes first, Claude
+// gets its instructions exactly once.
+func TestStartAndAttachTogether(t *testing.T) {
+	for range 5 {
+		setup(t)
+		if err := SaveToken(testToken); err != nil {
+			t.Fatal(err)
+		}
+		b, err := Create("race", Options{CPUs: 1, RAM: 1, Instructions: "Build it"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error)
+		go func() {
+			_, err := b.Start()
+			done <- err
+		}()
+		for range 3 {
+			page, err := Find("race")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for on := false; !on; { // the VM runs before Start is finished
+				on = isOn(t, page)
+			}
+			go func() { done <- page.Claude() }()
+		}
+		for range 4 {
+			if err := <-done; err != nil {
+				t.Error(err)
+			}
+		}
+		if n := strings.Count(fake("ssh-input"), "task='Build it'"); n != 1 {
+			t.Errorf("Claude got its instructions %d times", n)
+		}
+		if !strings.Contains(fake("session"), " -d ") || strings.Count(fake("session"), "\n") != 1 {
+			t.Errorf("sessions: %q", fake("session"))
+		}
+		if b, _ := Find("race"); b.Waiting {
+			t.Error("the box still waits for its instructions")
+		}
+	}
+}
+
+func TestGoOnAfterRestart(t *testing.T) {
+	const goOn = "The box was restarted. Continue where you left off."
+	for _, tt := range []struct {
+		name   string
+		events []event
+		want   string // the message after stop and start
+	}{
+		{"never worked", nil, ""},
+		{"in the middle", []event{{Event: "working"}}, goOn},
+		{"finished", []event{{Event: "working"}, {Event: "stopped"}}, ""},
+		{"interrupted by the user", []event{{Event: "working"}, {Event: "idle"}}, ""},
+		{"with a goal", []event{{Event: "goal", Goal: "It's\n\nall done"}, {Event: "working"}}, "/goal It's\n\nall done"},
+		{"goal met", []event{{Event: "goal", Goal: "G"}, {Event: "working"}, {Event: "met", Goal: "G"}}, ""},
+		{"after the goal was met", []event{{Event: "met", Goal: "G"}, {Event: "working"}}, goOn},
+		{"stuck with a goal", []event{{Event: "goal", Goal: "G"}, {Event: "working"}, {Event: "stopped"}}, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			setup(t)
+			if err := SaveToken(testToken); err != nil {
+				t.Fatal(err)
+			}
+			b := create(t, "again")
+			if _, err := b.Start(); err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range tt.events {
+				if _, _, err := b.handle(e); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := b.Stop(); err != nil {
+				t.Fatal(err)
+			}
+			os.Remove(filepath.Join(os.Getenv("FAKE"), "ssh-input"))
+			working, err := b.Start()
+			if err != nil || working != (tt.want != "") {
+				t.Errorf("Start = %v, %v", working, err)
+			}
+			if got := strings.Contains(fake("ssh-input"), "task="+bashQuote(tt.want)); got != (tt.want != "") {
+				t.Errorf("Claude did not get %q", tt.want)
+			}
+		})
 	}
 }

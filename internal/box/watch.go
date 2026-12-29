@@ -24,7 +24,8 @@ const patience = 20 * time.Second
 
 // Goal is what Claude works towards. It is stored in goal.json.
 type Goal struct {
-	Text string `json:"text"`
+	Text string `json:"text"` // short, to show it
+	Full string `json:"full"` // as Claude knows it
 	Met  bool   `json:"met"`
 }
 
@@ -55,7 +56,7 @@ type event struct {
 // Watch is the background process of a running box. It notices what Claude
 // does and tells the user. It ends when the box is off.
 func (b *Box) Watch() error {
-	w := &watcher{id: b.ID, now: time.Now, notify: notify, save: (*Box).saveWork, stop: (*Box).Stop}
+	w := &watcher{id: b.ID, now: time.Now, notify: notify, save: (*Box).saveWork, stop: (*Box).stopAtLimit}
 	for {
 		cmd := b.ssh("python3", "-u", "-", "/home/claude/.claude/projects/-home-claude-work",
 			fmt.Sprint(patience.Seconds()))
@@ -85,7 +86,8 @@ type watcher struct {
 	now    func() time.Time
 	notify func(title, body string) error
 	save   func(*Box) error
-	stop   func(*Box) error
+	stop   func(b *Box, goOn bool) error
+	goOn   bool // Claude was working when the limit was reached
 }
 
 // saveTime is how long Claude may take to save its work at the limit.
@@ -138,10 +140,10 @@ func (w *watcher) checkLimit(b *Box, e event) error {
 		if e.Event != "stopped" && w.now().Sub(w.saving) < saveTime {
 			return nil
 		}
-		return errors.Join(w.stop(b), w.notify(b.Name+": stopped at the daily limit",
+		return errors.Join(w.stop(b, w.goOn), w.notify(b.Name+": stopped at the daily limit",
 			budget.String()+"\nIt can start again tomorrow, or when you raise the limit."))
 	case budget.Reached():
-		w.saving = w.now()
+		w.saving, w.goOn = w.now(), b.working()
 		err := w.notify(b.Name+": daily limit reached", "Claude saves its work, then the box shuts down.")
 		if saveErr := w.save(b); saveErr != nil { // nothing to wait for
 			w.saving = w.now().Add(-saveTime)
@@ -177,15 +179,22 @@ func (b *Box) saveWork() error {
 // there is one.
 func (b *Box) handle(e event) (title, body string, err error) {
 	switch e.Event {
+	case "working":
+		return "", "", b.setWorking(true)
+	case "idle":
+		return "", "", b.setWorking(false)
 	case "goal":
 		return "", "", b.saveGoal(e.Goal, false)
 	case "met":
-		err := b.saveGoal(e.Goal, true)
+		err := errors.Join(b.saveGoal(e.Goal, true), b.setWorking(false))
 		if e.Old {
 			return "", "", err
 		}
 		return b.Name + ": win condition met", b.goalText(e.Goal) + "\n" + b.Outbox(), err
 	case "stopped":
+		if err := b.setWorking(false); err != nil {
+			return "", "", err
+		}
 		goal := b.Goal()
 		switch {
 		case e.Watched:
@@ -210,7 +219,7 @@ func (b *Box) goalText(goal string) string {
 }
 
 func (b *Box) saveGoal(goal string, met bool) error {
-	return writeJSON(b.path("goal.json"), Goal{b.goalText(goal), met})
+	return writeJSON(b.path("goal.json"), Goal{b.goalText(goal), goal, met})
 }
 
 // clean makes text from the box safe to show: one line, without control
@@ -262,6 +271,34 @@ func (b *Box) startWatch() error {
 		return err
 	}
 	return cmd.Process.Release()
+}
+
+// Whether Claude is in the middle of something is kept in working.json. It
+// stays there when the box stops, so that Claude can go on afterwards.
+func (b *Box) working() bool {
+	working := false
+	if data, err := os.ReadFile(b.path("working.json")); err == nil {
+		json.Unmarshal(data, &working)
+	}
+	return working
+}
+
+func (b *Box) setWorking(working bool) error { return writeJSON(b.path("working.json"), working) }
+
+// nextMessage is what Claude gets when the box starts: its start instructions,
+// or a request to go on if it was interrupted. If it was finished, or waited
+// for the user, there is no message.
+func (b *Box) nextMessage() string {
+	if b.Waiting {
+		return b.task()
+	}
+	if !b.working() {
+		return ""
+	}
+	if goal := b.Goal(); goal != nil && !goal.Met && goal.Full != "" {
+		return "/goal " + goal.Full
+	}
+	return "The box was restarted. Continue where you left off."
 }
 
 // maxGoal is a limit of Claude Code.

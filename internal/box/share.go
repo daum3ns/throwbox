@@ -18,9 +18,25 @@ import (
 // Shares are the folders a box can see. The VM description uses them too.
 func (b *Box) Shares() []string { return []string{"inbox", "outbox"} }
 
-// mountScript runs as root in the box at every start. The entries in fstab
+// setupScript runs as root in the box at every start. The entries in fstab
 // bring the folders back if the box restarts itself.
-const mountScript = `set -e
+const setupScript = `set -e
+# Do not ask neighbours for names. The filter blocks that, so every unknown name
+# would take 4 seconds, among them "UNKNOWN", which SSH looks up for terminals.
+conf=/etc/systemd/resolved.conf.d/throwbox.conf
+if [ ! -e "$conf" ]; then
+    mkdir -p "${conf%/*}"
+    printf '[Resolve]\nLLMNR=no\nMulticastDNS=no\n' > "$conf"
+    systemctl restart systemd-resolved
+fi
+# cloud-init ties the network to the hardware address of the first start, but
+# libvirt picks a new one each time. So use the network card, whatever its
+# address is.
+conf=/etc/systemd/network/05-throwbox.network
+if [ ! -e "$conf" ]; then
+    printf '[Match]\nType=ether\nName=en*\n\n[Network]\nDHCP=ipv4\nIPv6AcceptRA=no\n' > "$conf"
+    networkctl reload
+fi
 add() {
     mkdir -p "/home/claude/$1"
     grep -q "^$1 " /etc/fstab || echo "$1 /home/claude/$1 virtiofs $2,nosuid,nodev,nofail 0 0" >> /etc/fstab
@@ -28,6 +44,12 @@ add() {
 }
 add inbox ro
 add outbox rw
+# Claude needs the internet from the first moment. If this PC is offline, the
+# box starts anyway.
+for _ in $(seq 50); do
+    if getent ahostsv4 api.anthropic.com > /dev/null; then break; fi
+    sleep 0.2
+done
 `
 
 // startShares starts virtiofsd for all folders. If the VM does not start
@@ -105,12 +127,12 @@ func findVirtiofsd() (string, error) {
 	return "", errors.New("virtiofsd is missing, please install it")
 }
 
-// mountShares makes the folders visible in the box.
-func (b *Box) mountShares() error {
+// setup prepares the box after its start and makes the folders visible.
+func (b *Box) setup() error {
 	cmd := b.ssh("sudo", "bash", "-s")
-	cmd.Stdin = strings.NewReader(mountScript)
+	cmd.Stdin = strings.NewReader(setupScript)
 	if out, err := cmd.CombinedOutput(); err != nil {
-		return fmt.Errorf("the box runs, but cannot see its inbox and outbox: %w: %s", err, strings.TrimSpace(string(out)))
+		return fmt.Errorf("the box runs, but could not be set up: %w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
 }

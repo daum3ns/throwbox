@@ -16,7 +16,7 @@ import (
 const fakeVirsh = `#!/bin/sh
 cd "$FAKE" && shift 3 && echo "$*" >> log && touch networks vms on filters
 uuid() { sed -n 's/.*<uuid>\(.*\)<.uuid>.*/\1/p' "$1"; }
-drop() { (flock 9; grep -v "$2" "$1" > tmp; cat tmp > "$1") 9> lock; }
+drop() { (flock 9; grep -v "$2" "$1" > tmp; mv tmp "$1") 9> lock; }
 [ "$1" = "$FAIL" ] && echo "error: broken" >&2 && exit 1
 case "$*" in
 "list --uuid") cat on ;;
@@ -37,7 +37,11 @@ exit 0
 // fakeSSH notes its arguments, and its input if there is any.
 const fakeSSH = `#!/bin/sh
 echo "$*" >> "$FAKE/ssh-args"
-case "$*" in *"bash -s"*) cat >> "$FAKE/ssh-input" ;; esac
+case "$*" in
+*"bash -s"*) cat >> "$FAKE/ssh-input" ;;
+*has-session*) [ -e "$FAKE/session" ] ;;
+*new-session*) [ -e "$FAKE/session" ] || { sleep 0.1; echo "$*" >> "$FAKE/session"; } ;;
+esac
 `
 
 const fakeSecretTool = `#!/bin/sh
@@ -226,17 +230,32 @@ func TestDelete(t *testing.T) {
 
 func TestLock(t *testing.T) {
 	setup(t)
-	b := create(t, "busy")
+	b, same := create(t, "busy"), create(t, "other")
+	same, _ = Find("busy") // another command looks at the same box
 	unlock, err := b.lock()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := b.Delete(false); err == nil || !exists(b.dir) {
+	lockPatience = 100 * time.Millisecond
+	t.Cleanup(func() { lockPatience = 2 * time.Minute })
+	if _, err := same.Delete(false); err == nil || !exists(b.dir) {
 		t.Errorf("deleted a busy box, err = %v", err)
 	}
-	unlock()
-	if _, err := b.Delete(false); err != nil {
+	// It waits, and then knows what has changed.
+	lockPatience = 5 * time.Second
+	b.Limit = 7
+	if err := b.save(); err != nil {
+		t.Fatal(err)
+	}
+	time.AfterFunc(200*time.Millisecond, unlock)
+	if err := same.OpenPort(22); err != nil || same.Limit != 7 {
+		t.Errorf("after waiting: %v, limit %d", err, same.Limit)
+	}
+	if _, err := same.Delete(false); err != nil {
 		t.Error(err)
+	}
+	if err := b.OpenPort(25); err == nil {
+		t.Error("changed a deleted box")
 	}
 }
 
@@ -244,10 +263,10 @@ func TestStartStopDelete(t *testing.T) {
 	setup(t)
 	b := create(t, "life")
 	for range 2 { // a stopped box starts again
-		if err := b.Start(); err != nil || !isOn(t, b) {
+		if _, err := b.Start(); err != nil || !isOn(t, b) {
 			t.Fatalf("Start: %v", err)
 		}
-		if err := b.Start(); err == nil {
+		if _, err := b.Start(); err == nil {
 			t.Error("started twice")
 		}
 		if err := b.Stop(); err != nil || isOn(t, b) {
@@ -260,7 +279,7 @@ func TestStartStopDelete(t *testing.T) {
 	if got := strings.Count(fake("log"), "net-define"); got != 1 {
 		t.Errorf("the network was defined %d times", got)
 	}
-	if err := b.Start(); err != nil {
+	if _, err := b.Start(); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := b.Delete(false); err != nil {
@@ -275,7 +294,7 @@ func TestStartStopDelete(t *testing.T) {
 func TestLibvirtFails(t *testing.T) {
 	setup(t)
 	b := create(t, "safe")
-	if err := b.Start(); err != nil {
+	if _, err := b.Start(); err != nil {
 		t.Fatal(err)
 	}
 	for _, command := range []string{"list", "destroy", "undefine", "nwfilter-undefine"} {
@@ -299,7 +318,7 @@ func TestPorts(t *testing.T) {
 	open := func(port string) bool {
 		return strings.Contains(fake("filter.xml"), "protocol='tcp' dstportstart='"+port+"'/></rule>\n")
 	}
-	if err := b.Start(); err != nil || !open("443") || open("22") {
+	if _, err := b.Start(); err != nil || !open("443") || open("22") {
 		t.Fatalf("a new box has only port 443: %v\n%s", err, fake("filter.xml"))
 	}
 	if err := b.OpenPort(22); err != nil || !open("22") || !open("443") {
@@ -330,8 +349,10 @@ func TestPorts(t *testing.T) {
 func TestFilterOrder(t *testing.T) {
 	setup(t)
 	b := create(t, "filter")
-	b.Ports = []int{22, 443}
-	if err := b.Start(); err != nil {
+	if err := b.OpenPort(22); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Start(); err != nil {
 		t.Fatal(err)
 	}
 	filter := fake("filter.xml")
@@ -357,7 +378,7 @@ func TestXMLIsSafe(t *testing.T) {
 	home := filepath.Join(t.TempDir(), "a'b<c>&d")
 	t.Setenv("THROWBOX_HOME", home)
 	b := create(t, "</title><evil/>")
-	if err := b.Start(); err != nil {
+	if _, err := b.Start(); err != nil {
 		t.Fatal(err)
 	}
 	var vm struct {
@@ -389,7 +410,7 @@ func TestSSHKeepsYourKeysOut(t *testing.T) {
 func TestShares(t *testing.T) {
 	setup(t)
 	b := create(t, "shares")
-	if err := b.Start(); err != nil {
+	if _, err := b.Start(); err != nil {
 		t.Fatal(err)
 	}
 	for _, line := range strings.Split(strings.TrimSpace(fake("shares")), "\n") {
@@ -409,11 +430,11 @@ func TestSharesEndIfTheVMDoesNotStart(t *testing.T) {
 	setup(t)
 	b := create(t, "broken")
 	t.Setenv("FAIL", "virtiofsd")
-	if err := b.Start(); err == nil || !strings.Contains(err.Error(), "no luck") || isOn(t, b) {
+	if _, err := b.Start(); err == nil || !strings.Contains(err.Error(), "no luck") || isOn(t, b) {
 		t.Errorf("err = %v, want the message of virtiofsd and no VM", err)
 	}
 	t.Setenv("FAIL", "start")
-	if err := b.Start(); err == nil {
+	if _, err := b.Start(); err == nil {
 		t.Error("libvirt failed, but Start did not")
 	}
 	pids := strings.Fields(fake("pids"))
@@ -474,7 +495,7 @@ func TestClaude(t *testing.T) {
 	if err := b.Claude(); err == nil || !strings.Contains(err.Error(), "not running") {
 		t.Errorf("err = %v", err)
 	}
-	if err := b.Start(); err != nil {
+	if _, err := b.Start(); err != nil {
 		t.Fatal(err)
 	}
 	if err := b.Claude(); err == nil || !strings.Contains(err.Error(), "throwbox login") {
@@ -521,7 +542,7 @@ func TestStopAll(t *testing.T) {
 	setup(t)
 	a, b, off := create(t, "a"), create(t, "b"), create(t, "off")
 	for _, x := range []*Box{a, b} {
-		if err := x.Start(); err != nil {
+		if _, err := x.Start(); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -531,5 +552,25 @@ func TestStopAll(t *testing.T) {
 	}
 	if names, err := StopAll(); err != nil || len(names) != 0 {
 		t.Errorf("again: %v, %v", names, err)
+	}
+}
+
+func TestPut(t *testing.T) {
+	setup(t)
+	b := create(t, "put")
+	for _, tt := range []struct{ name, want string }{
+		{"idea.md", "idea.md"}, {"idea.md", "idea (2).md"}, {"/tmp/idea.md", "idea (3).md"},
+		{"../../escape", "escape"}, {".bashrc", ".bashrc"}, {".bashrc", ".bashrc (2)"}, {"", ""}, {"..", ""}, {"/", ""},
+	} {
+		got, err := b.Put(tt.name, strings.NewReader("new"))
+		if got != tt.want || (err != nil) != (tt.want == "") {
+			t.Errorf("Put(%q) = %q, %v, want %q", tt.name, got, err, tt.want)
+		}
+		if data, _ := os.ReadFile(b.path("inbox/" + got)); tt.want != "" && string(data) != "new" {
+			t.Errorf("%s = %q", got, data)
+		}
+	}
+	if exists(filepath.Join(Home(), "escape")) {
+		t.Error("the file left the inbox")
 	}
 }

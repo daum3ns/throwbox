@@ -12,7 +12,7 @@
 //
 // libvirt runs the virtual machine, see vm.go. While it runs, there are also a
 // .sock and a .log file for the inbox and the outbox, see share.go, and a
-// background process that writes goal.json, usage.json and watch.log, see watch.go.
+// background process that writes goal.json, working.json, usage.json and watch.log, see watch.go.
 package box
 
 import (
@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,7 +45,8 @@ type Box struct {
 	// What Claude does first, and when it is done. Both may be empty.
 	Instructions string    `json:"instructions,omitempty"`
 	Win          string    `json:"win,omitempty"`
-	Limit        int       `json:"limit,omitempty"` // tokens per day, see usage.go
+	Waiting      bool      `json:"waiting,omitempty"` // Claude has not begun with it yet
+	Limit        int       `json:"limit,omitempty"`   // tokens per day, see usage.go
 	Created      time.Time `json:"created"`
 
 	dir string
@@ -129,6 +131,7 @@ func Create(name string, o Options) (*Box, error) {
 	if err := b.checkTask(); err != nil {
 		return nil, err
 	}
+	b.Waiting = b.task() != ""
 	if err := os.MkdirAll(Home(), 0o700); err != nil {
 		return nil, err
 	}
@@ -256,6 +259,37 @@ func List() ([]*Box, error) {
 	return boxes, nil
 }
 
+// Put copies a file into the inbox. It never replaces another file, but picks
+// a new name like "idea (2).md". It returns the name.
+func (b *Box) Put(name string, content io.Reader) (string, error) {
+	name = filepath.Base(name)
+	if name == "." || name == ".." || name == "/" {
+		return "", errors.New("this file needs a name")
+	}
+	extension := filepath.Ext(name)
+	stem := strings.TrimSuffix(name, extension)
+	if stem == "" { // like .bashrc
+		stem, extension = name, ""
+	}
+	for i := 2; ; i++ {
+		path := b.path(filepath.Join("inbox", name))
+		file, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if errors.Is(err, os.ErrExist) {
+			name = fmt.Sprintf("%s (%d)%s", stem, i, extension)
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		_, err = io.Copy(file, content)
+		if err := errors.Join(err, file.Close()); err != nil {
+			os.Remove(path)
+			return "", err
+		}
+		return name, nil
+	}
+}
+
 // Outbox is the folder with Claude's results, written short like ~/throwboxes.
 func (b *Box) Outbox() string {
 	if rest, ok := strings.CutPrefix(b.path("outbox"), os.Getenv("HOME")+"/"); ok {
@@ -312,16 +346,31 @@ func (b *Box) Delete(keepOutbox bool) (kept string, err error) {
 
 func (b *Box) path(name string) string { return filepath.Join(b.dir, name) }
 
-// lock makes sure only one command at a time starts, stops or deletes a box.
+// lockPatience is longer than any start or stop takes.
+var lockPatience = 2 * time.Minute
+
+// lock makes sure only one command at a time changes a box. If another one is
+// at it, lock waits, and then b is up to date again.
 func (b *Box) lock() (unlock func(), err error) {
 	dir, err := os.Open(b.dir)
 	if err != nil {
 		return nil, err
 	}
-	if err := syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		dir.Close()
-		return nil, fmt.Errorf("%q is being started, stopped or deleted right now", b.Name)
+	for end := time.Now().Add(lockPatience); ; time.Sleep(50 * time.Millisecond) {
+		if err = syscall.Flock(int(dir.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err == nil {
+			break
+		}
+		if time.Now().After(end) {
+			dir.Close()
+			return nil, fmt.Errorf("%q is busy with another command", b.Name)
+		}
 	}
+	fresh, err := load(b.ID)
+	if err != nil { // deleted in the meantime
+		dir.Close()
+		return nil, err
+	}
+	*b = *fresh
 	return func() { dir.Close() }, nil
 }
 

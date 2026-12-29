@@ -63,10 +63,11 @@ removes it from the keychain.
 
     throwbox gui
 
-This opens Throwbox in your browser. Only your computer can reach the page, and
-only the browser window that was opened with it. The page runs the same commands
-as described below and shows them at the bottom. Ctrl-C in the terminal closes
-it; your boxes keep running.
+This opens Throwbox in your browser, with Claude's terminal on the page of each
+box. Drop files on the inbox to copy them there. Only your computer can reach
+the page, and only the browser window that was opened with it. The page runs the
+same commands as described below and shows them at the bottom. Ctrl-C in the
+terminal closes it; your boxes keep running.
 
 ## Boxes
 
@@ -74,6 +75,7 @@ it; your boxes keep running.
     throwbox list
     throwbox attach "my fun project"    # Claude
     throwbox shell "my fun project"     # a normal shell
+    throwbox put "my fun project" a.md  # copy a file into the inbox
     throwbox open "my fun project"      # the results, in your file manager
     throwbox stop "my fun project"      # or: throwbox stop --all
     throwbox delete "my fun project"
@@ -83,6 +85,8 @@ Claude can also start by itself and work until a condition is met:
     throwbox new snake --start "Build a snake game as one HTML file" \
         --win "All tests pass, and the game is in ~/outbox"
 
+Add `--put idea.md` to copy a file into the inbox before Claude begins.
+
 A second model checks the win condition after every turn, using Claude Code's
 `/goal`. It only sees what Claude shows and tests nothing itself, so name
 something that Claude can demonstrate. You get a desktop notification when the
@@ -91,7 +95,8 @@ the condition too. A goal can use a lot of your Claude limit.
 
 Claude works without permission prompts, because the box is its fence. Leave it
 with Ctrl-b and then d, or just close the terminal: it keeps working, and
-`attach` shows it again. After a restart, it continues its last conversation.
+`attach` shows it again. If you
+stop a box while Claude is working, it goes on by itself after `throwbox start`.
 
 Each box is a folder in `~/throwboxes`. Use two of its subfolders to exchange
 files. They are shared live, so changes show up on the other side at once:
@@ -180,4 +185,5 @@ in `internal/gui/web`: plain HTML, CSS and JavaScript, without a build step.
 
 ## License
 
-MIT, see `LICENSE`.
+MIT, see `LICENSE`. It includes xterm.js, which is MIT as well, see
+`internal/gui/web/xterm`.

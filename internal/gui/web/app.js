@@ -89,29 +89,38 @@ const PAGES={
   <div style="overflow:auto"><table><tr><th>Box</th><th>Today</th><th>7 days</th><th>Total</th><th>Share</th><th>Daily limit</th></tr>${usage.boxes.map(row).join('')}${row(all)}</table></div>
   <form id="limitall"><label>Daily limit for all boxes together<span class="inline" style="max-width:260px"><input id="allvalue" value="${all.limit?tokens(all.limit).replace(' ',''):''}" placeholder="off" autocomplete="off"><button>Set</button></span></label></form>`;
  },
- box(){
-  const b=box(),u=used(b),files=a=>a.length?'<ul>'+a.map(f=>`<li>${esc(f)}</li>`).join('')+'</ul>':'<div class="dim">Empty</div>';
-  return `<div class="row">${carton(state(b),46)}<div class="grow"><h1>${esc(b.name)}</h1><small>${esc(label(b))}</small>${win(b)}</div>${power(b)}<button class="bad" data-a="del" data-id="${b.id}" ${busy[b.id]?'disabled':''}>Delete</button></div>
-  <div class="work"><div class="term"><div>Open Claude in a terminal:</div><code>throwbox attach ${esc(b.id)}</code><div class="dim" style="color:#b8ab9a">The terminal on this page comes next.</div></div>
-  <div class="files"><div class="drop"><h2>Inbox</h2>${files(b.inbox)}</div>
+ box:()=>`<div class="row" id="head"></div>
+  <div class="work"><div class="term" id="term"></div><div class="files" id="files"></div></div>
+  <div class="stats" id="numbers"></div>`,
+};
+// The page of a box has parts that change on their own, so that the terminal
+// stays as it is.
+const PARTS={
+ head(b){return `${carton(state(b),46)}<div class="grow"><h1>${esc(b.name)}</h1><small>${esc(label(b))}</small>${win(b)}</div>${power(b)}<button class="bad" data-a="del" data-id="${b.id}" ${busy[b.id]?'disabled':''}>Delete</button>`;},
+ files(b){
+  const u=used(b),files=a=>a.length?'<ul>'+a.map(f=>`<li>${esc(f)}</li>`).join('')+'</ul>':'<div class="dim">Empty</div>';
+  return `<div class="drop in" id="inbox"><h2>Inbox</h2>${files(b.inbox)}<label class="upload">Add files<input type="file" multiple id="upload"></label> <small>or drop them here</small></div>
    <div class="drop"><h2>Outbox</h2>${files(b.outbox)}<button data-a="folder" data-id="${b.id}">Open folder</button></div>
    <form class="drop" id="limitform"><h2>Daily limit</h2><span class="inline"><input id="limit" value="${b.limit?tokens(b.limit).replace(' ',''):''}" placeholder="off" aria-label="Tokens per day" autocomplete="off"><button>Set</button></span>
     <small>${b.limit?`${percent(u.today,b.limit)}% used today. `:''}Like 500k. At the limit, Claude saves its work and the box shuts down.</small></form>
    <form class="drop" id="portform"><h2>Open ports</h2><div class="ports">${b.ports.map(p=>`<button type="button" data-a="closeport" data-port="${p}" title="Close port ${p}">${p} ×</button>`).join('')||'<span class="dim">None</span>'}</div>
-    <span class="inline"><input id="port" inputmode="numeric" placeholder="22" aria-label="Port to open" autocomplete="off"><button>Open</button></span></form></div></div>
-  <div class="stats"><div><small>Tokens today</small><b>${tokens(u.today)}</b></div><div><small>Last 7 days</small><b>${tokens(u.week)}</b></div><div><small>CPU</small><b data-live="cpu-${b.id}">–</b></div><div><small>RAM</small><b data-live="ram-${b.id}">–</b></div></div>`;
+    <span class="inline"><input id="port" inputmode="numeric" placeholder="22" aria-label="Port to open" autocomplete="off"><button>Open</button></span></form>`;
  },
+ numbers(b){const u=used(b);return `<div><small>Tokens today</small><b>${tokens(u.today)}</b></div><div><small>Last 7 days</small><b>${tokens(u.week)}</b></div><div><small>CPU</small><b data-live="cpu-${b.id}">–</b></div><div><small>RAM</small><b data-live="ram-${b.id}">–</b></div>`;},
 };
-// draw only replaces what has changed, and leaves the page alone while the
-// user types.
-let shown={};
+// put only replaces what has changed, and leaves a part alone while the user
+// types in it.
+function put(id,html,force){
+ const part=$(id),typing=part.contains(document.activeElement)&&document.activeElement.matches('input,textarea');
+ if(part.shown!==html&&(force||!typing)){part.innerHTML=html;part.shown=html;}
+}
 function draw(force){
  if(!boxes)return;
  if(view==='box'&&!box())view='dash';
- const put=(id,html)=>{if(shown[id]!==html){$(id).innerHTML=html;shown[id]=html;}};
  put('side',sideHTML());
- const typing=$('main').contains(document.activeElement)&&document.activeElement.matches('input,textarea');
- if(force||!typing)put('main',PAGES[view]());
+ put('main',PAGES[view](),force||view==='box');
+ if(view==='box')for(const id in PARTS)put(id,PARTS[id](box()),force);
+ drawTerminal();
  live();
 }
 function live(){
@@ -152,6 +161,63 @@ function throwAway(name,kept){
  toast(kept?carton('off',34):'',`<b>${esc(name)}</b> is gone.${kept?`<br><small>${esc(kept)}</small>`:''}`,8000);
 }
 
+// --- The terminal
+
+let term=null; // the open one: {id, screen, fit, ended, ...}
+// drawTerminal opens Claude's terminal if its box is on the page, and closes
+// it if not. A hidden page counts as closed, so that notifications still come.
+function drawTerminal(){
+ const b=view==='box'&&!document.hidden?box():null;
+ const on=b&&b.running&&!busy[b.id];
+ if(term&&(!on||term.id!==b.id))closeTerminal();
+ if(on&&!term)openTerminal(b.id);
+ if(view==='box'&&!term)put('term',`<div class="note">${carton(state(box()),70)}<div>${esc(label(box()))}</div></div>`);
+}
+function closeTerminal(){
+ const t=term;term=null;
+ t.stop.abort();t.watch.disconnect();t.screen.dispose();
+}
+async function openTerminal(id){
+ const t=term={id,stop:new AbortController(),fit:new FitAddon.FitAddon(),typed:Promise.resolve()};
+ $('term').innerHTML=$('term').shown='<div class="screen"></div>';
+ const place=$('term').firstChild; // without a border, because fit measures it
+ const css=getComputedStyle($('term'));
+ t.screen=new Terminal({fontFamily:css.fontFamily,fontSize:14,scrollback:0,cursorBlink:!matchMedia('(prefers-reduced-motion: reduce)').matches,
+  theme:{background:css.backgroundColor,foreground:css.color,cursor:'#e8691b',cursorAccent:'#24201c'}});
+ t.screen.loadAddon(t.fit);t.screen.open(place);t.fit.fit();t.screen.focus();
+ t.watch=new ResizeObserver(()=>{if(place.offsetWidth)t.fit.fit();});t.watch.observe(place);
+ const send=(what,body)=>fetch(`/api/terminal/${t.session}/${what}`,{method:'POST',headers:{'X-Throwbox-Key':key},body});
+ try{
+  const r=await fetch('/api/terminal',{method:'POST',signal:t.stop.signal,headers:{'X-Throwbox-Key':key},body:JSON.stringify({box:id,cols:t.screen.cols,rows:t.screen.rows})});
+  if(!r.ok)throw new Error(await r.text());
+  // One request after the other, so that letters keep their order.
+  let waiting='';
+  const type=data=>{waiting+=data;t.typed=t.typed.then(()=>{const all=waiting;waiting='';return all&&t.session?send('input',all):null;}).catch(()=>{});};
+  t.screen.onData(type);
+  t.screen.onResize(({cols,rows})=>{if(t.session)send('size',JSON.stringify({cols,rows})).catch(()=>{});});
+  const output=r.body.getReader();
+  let first='';
+  for(;;){
+   let {done,value}=await output.read();
+   if(done)break;
+   if(!t.session){ // the first line is the ID
+    const end=value.indexOf(10);
+    first+=new TextDecoder().decode(end<0?value:value.subarray(0,end));
+    if(end<0)continue;
+    t.session=first;value=value.subarray(end+1);
+    send('size',JSON.stringify({cols:t.screen.cols,rows:t.screen.rows})).catch(()=>{});
+   }
+   t.screen.write(value);
+  }
+ }catch(e){if(t===term)t.screen.write('\r\n'+e.message);}
+ if(t!==term)return; // closed by us
+ // Claude was ended, or could not start. What it said stays visible.
+ t.session='';t.screen.options.disableStdin=true;
+ $('term').insertAdjacentHTML('beforeend','<div class="row" style="padding:8px 0"><button data-a="reopen" style="color:var(--ink)">Open Claude again</button></div>');
+ t.fit.fit();
+}
+document.addEventListener('visibilitychange',()=>draw());
+
 // --- What the user does
 
 async function during(id,text,...args){
@@ -166,9 +232,10 @@ const ACTIONS={
  start:t=>during(t.dataset.id,'Starting …','start',t.dataset.id),
  stop:t=>during(t.dataset.id,'Stopping …','stop',t.dataset.id),
  folder:t=>act('open',t.dataset.id),
+ reopen(){closeTerminal();draw();},
  closeport:t=>act('port','close',cur,t.dataset.port),
  close:t=>t.closest('dialog').close(''),
- new(){$('dnew').querySelector('form').reset();$('dnew').returnValue='';$('dnew').showModal();},
+ new(){$('dnew').querySelector('form').reset();showPicked();$('dnew').returnValue='';$('dnew').showModal();},
  stopall(){$('dstop').returnValue='';$('dstop').showModal();},
  del(){
   const b=box(),n=b.outbox.length;
@@ -182,12 +249,25 @@ document.addEventListener('click',e=>{
  const t=e.target.closest('[data-a]');
  if(t&&!t.disabled)ACTIONS[t.dataset.a](t);
 });
+const showPicked=()=>{$('nlist').textContent=[...$('nfiles').files].map(f=>f.name).join(', ')||'or drop them here';};
+$('nfiles').addEventListener('change',showPicked);
 $('dnew').addEventListener('close',async()=>{
  if($('dnew').returnValue!=='ok')return;
- const v=i=>$(i).value.trim(),args=['new',v('nname'),'--cpus',v('ncpu'),'--ram',v('nram')];
+ const v=i=>$(i).value.trim(),name=v('nname'),files=[...$('nfiles').files];
+ const args=['new',name,'--cpus',v('ncpu'),'--ram',v('nram')];
  for(const [flag,i] of [['--start','nstart'],['--win','nwin'],['--limit','nlimit']])if(v(i))args.push(flag+'='+v(i));
- toast(carton('on',34),`Creating <b>${esc(v('nname'))}</b> …`,60000);
- if(await act(...args)!==null)toast(carton('on',34),`<b>${esc(v('nname'))}</b> is ready.`,5000);
+ // Claude begins with the start instructions at once, so the files come first.
+ if(files.length)args.push('--later');
+ toast(carton('on',34),`Creating <b>${esc(name)}</b> …`,60000);
+ if(await act(...args)===null)return;
+ if(files.length){
+  await refresh();
+  const b=boxes.find(b=>b.name===name);
+  if(!b||!await upload(b.id,files))return; // the box stays, and "Start" goes on
+  toast(carton('on',34),`Starting <b>${esc(name)}</b> …`,60000);
+  if(await during(b.id,'Starting …','start',b.id)===null)return;
+ }
+ toast(carton('on',34),`<b>${esc(name)}</b> is ready.`,5000);
 });
 $('dstop').addEventListener('close',async()=>{
  if($('dstop').returnValue!=='ok')return;
@@ -209,10 +289,37 @@ document.addEventListener('submit',e=>{
  if(e.target.method==='dialog')return;
  e.preventDefault();
  const send=(i,...args)=>{const v=$(i).value.trim();document.activeElement.blur();
-  return act(...args,v||'off').then(()=>{shown.main='';draw(true);});}; // shows the real value again
+  return act(...args,v||'off').then(()=>{for(const id of ['main','files'])if($(id))$(id).shown='';draw(true);});}; // shows the real value again
  if(e.target.id==='limitform')send('limit','limit',cur);
  if(e.target.id==='limitall')send('allvalue','limit','--all');
  if(e.target.id==='portform'&&$('port').value.trim())send('port','port','open',cur);
+});
+// Files for the inbox, dropped or picked. Returns whether all were copied.
+async function upload(id,files){
+ for(const f of files){
+  $('cmd').textContent=`tbox put ${id} '${f.name}'`;
+  toast(carton('on',34),`Copying ${esc(f.name)} …`,600000);
+  try{
+   const r=await fetch(`/api/inbox/${id}/${encodeURIComponent(f.name)}`,{method:'POST',headers:{'X-Throwbox-Key':key},body:f});
+   const answer=r.ok?await r.json():{error:await r.text()};
+   if(!answer.ok)throw new Error(answer.error.replace(/^throwbox: /,'').trim());
+   toast(carton('on',34),esc(answer.out.trim()),4000);
+  }catch(e){toast('',`${esc(f.name)}: ${esc(e.message)}`,9000,true);refresh();return false;}
+ }
+ refresh();
+ return true;
+}
+document.addEventListener('change',e=>{if(e.target.id==='upload'){upload(cur,[...e.target.files]);e.target.blur();}});
+// A file dropped beside the inbox must not replace the page.
+document.addEventListener('dragover',e=>{e.preventDefault();$('inbox')?.classList.toggle('over',!!e.target.closest?.('#inbox'));});
+document.addEventListener('drop',e=>{
+ e.preventDefault();$('inbox')?.classList.remove('over');
+ const dialog=e.target.closest?.('#dnew');
+ if(!dialog&&!e.target.closest?.('#inbox'))return;
+ const items=[...e.dataTransfer.items].filter(i=>i.kind==='file');
+ if(items.some(i=>i.webkitGetAsEntry?.()?.isDirectory))return toast('','Folders cannot be dropped here. Copy them into the inbox folder instead, or pack them first.',9000,true);
+ if(dialog){$('nfiles').files=e.dataTransfer.files;showPicked();}
+ else upload(cur,[...e.dataTransfer.files]);
 });
 // Keys: n = new box, d, m and u = pages, 1-9 = boxes.
 document.addEventListener('keydown',e=>{

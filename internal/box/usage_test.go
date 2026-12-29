@@ -136,13 +136,13 @@ func TestNoStartAtTheLimit(t *testing.T) {
 	if err := b.SetLimit(100); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.Start(); err == nil || !strings.Contains(err.Error(), "throwbox limit") || isOn(t, b) {
+	if _, err := b.Start(); err == nil || !strings.Contains(err.Error(), "throwbox limit") || isOn(t, b) {
 		t.Errorf("err = %v, want a hint to raise the limit", err)
 	}
 	if err := b.SetLimit(200); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.Start(); err != nil {
+	if _, err := b.Start(); err != nil {
 		t.Errorf("after raising the limit: %v", err)
 	}
 }
@@ -180,7 +180,7 @@ func TestLimit(t *testing.T) {
 			do := func(what string) { did = append(did, what) }
 			w := &watcher{id: b.ID, now: func() time.Time { return now },
 				save: func(*Box) error { do("save"); return tt.save },
-				stop: func(*Box) error { do("stop"); return nil },
+				stop: func(*Box, bool) error { do("stop"); return nil },
 				notify: func(title, _ string) error {
 					for _, word := range []string{"80%", "reached", "stopped at", "finished"} {
 						if strings.Contains(title, word) {

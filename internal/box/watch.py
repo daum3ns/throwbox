@@ -2,6 +2,8 @@
 # Follows Claude Code's session logs and prints one JSON line per event:
 #   goal     a goal was set
 #   met      the goal was met
+#   working  Claude has begun to work
+#   idle     the user has interrupted Claude
 #   stopped  Claude has finished or failed, and nothing happened for SECONDS
 #   usage    tokens per hour (UTC), whenever they have changed
 #   alive    nothing new; makes a broken connection end this program
@@ -72,7 +74,7 @@ def someone_watches():
     return bool(result.stdout.strip())
 
 
-finished = reported = failed = False
+finished = reported = failed = working = False
 text = ""
 changed = spoke = time.monotonic()
 more_usage = False
@@ -89,7 +91,7 @@ while True:
             if not note.get("sentinel"):
                 if note.get("met"):
                     emit("met", old=old, goal=note.get("condition", ""), text=note.get("reason", "")[:1000])
-                    reported = True
+                    reported, working = True, False
             elif not note.get("met"):
                 emit("goal", old=old, goal=note.get("condition", ""))
             # "met" with "sentinel" only means that the goal was cleared, for
@@ -100,7 +102,13 @@ while True:
             text = text_of(entry)
             reported = False
         elif kind == "user":
-            finished = reported = False
+            finished = reported = text_of(entry).startswith("[Request interrupted by user")
+            if finished and working:
+                working = False
+                emit("idle")
+        if kind in ("assistant", "user") and not finished and not working and not old:
+            working = True
+            emit("working")
     if old:
         reported, old = True, False
     now = time.monotonic()
@@ -108,7 +116,7 @@ while True:
         emit("usage", usage=usage_per_hour())
         more_usage, spoke = False, now
     if finished and not reported and now - changed >= patience:
-        reported = True
+        reported, working = True, False
         emit("stopped", failed=failed, text=text, watched=someone_watches())
         spoke = now
     if now - spoke >= 5:

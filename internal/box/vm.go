@@ -189,13 +189,9 @@ func (b *Box) ensureNetwork() error {
 	return err
 }
 
-// Start switches the box on and waits until it can be used.
-func (b *Box) Start() error {
-	unlock, err := b.lock()
-	if err != nil {
-		return err
-	}
-	defer unlock()
+// start switches the box on and waits until it can be used. The caller holds
+// the lock.
+func (b *Box) start() error {
 	if on, err := b.Running(); err != nil {
 		return err
 	} else if on {
@@ -226,7 +222,7 @@ func (b *Box) Start() error {
 	}
 	for end := time.Now().Add(90 * time.Second); time.Now().Before(end); time.Sleep(300 * time.Millisecond) {
 		if b.ssh("true").Run() == nil {
-			return errors.Join(b.mountShares(), b.startWatch())
+			return errors.Join(b.setup(), b.startWatch())
 		}
 		if on, err := b.Running(); err != nil {
 			return err
@@ -237,13 +233,31 @@ func (b *Box) Start() error {
 	return fmt.Errorf("the VM is on but does not answer, look at the screen of %s in virt-manager", b.VMName())
 }
 
-// Stop shuts the box down cleanly, or switches it off if that takes too long.
+// Stop shuts the box down. If Claude is in the middle of something, it goes on
+// after the next start.
 func (b *Box) Stop() error {
 	unlock, err := b.lock()
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	return b.shutDown(b.working())
+}
+
+// stopAtLimit is for the daily limit. By then, Claude has saved its work and
+// stopped, but goOn says whether it was in the middle of something before.
+func (b *Box) stopAtLimit(goOn bool) error {
+	unlock, err := b.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return b.shutDown(goOn)
+}
+
+// shutDown stops the box cleanly, or switches it off if that takes too long.
+// The caller holds the lock.
+func (b *Box) shutDown(goOn bool) error {
 	if on, err := b.Running(); err != nil {
 		return err
 	} else if !on {
@@ -256,11 +270,12 @@ func (b *Box) Stop() error {
 			if on, err := b.Running(); err != nil {
 				return err
 			} else if !on {
-				return nil
+				// Being switched off looks like an interruption in the log.
+				return b.setWorking(goOn)
 			}
 		}
 	}
-	return b.powerOff()
+	return errors.Join(b.powerOff(), b.setWorking(goOn))
 }
 
 // StopAll shuts down all running boxes at the same time and returns their
@@ -327,29 +342,37 @@ func (b *Box) OpenPort(port int) error {
 	if port < 1 || port > 65535 {
 		return errors.New("a port is a number from 1 to 65535")
 	}
-	if slices.Contains(b.Ports, port) {
-		return fmt.Errorf("port %d is already open", port)
-	}
-	ports := append(slices.Clone(b.Ports), port)
-	slices.Sort(ports)
-	return b.setPorts(ports)
+	return b.changePorts(func(ports []int) ([]int, error) {
+		if slices.Contains(ports, port) {
+			return nil, fmt.Errorf("port %d is already open", port)
+		}
+		ports = append(ports, port)
+		slices.Sort(ports)
+		return ports, nil
+	})
 }
 
 // ClosePort takes that back.
 func (b *Box) ClosePort(port int) error {
-	i := slices.Index(b.Ports, port)
-	if i < 0 {
-		return fmt.Errorf("port %d is not open", port)
-	}
-	return b.setPorts(slices.Delete(slices.Clone(b.Ports), i, i+1))
+	return b.changePorts(func(ports []int) ([]int, error) {
+		i := slices.Index(ports, port)
+		if i < 0 {
+			return nil, fmt.Errorf("port %d is not open", port)
+		}
+		return slices.Delete(ports, i, i+1), nil
+	})
 }
 
-func (b *Box) setPorts(ports []int) error {
+func (b *Box) changePorts(change func([]int) ([]int, error)) error {
 	unlock, err := b.lock()
 	if err != nil {
 		return err
 	}
 	defer unlock()
+	ports, err := change(slices.Clone(b.Ports))
+	if err != nil {
+		return err
+	}
 	on, err := b.Running()
 	if err != nil {
 		return err

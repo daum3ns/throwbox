@@ -8,6 +8,8 @@ own and make sensible decisions instead of asking about details.
 - `~/outbox` is what the user gets. Put finished results there, and nothing
   else. Everything outside it is lost when the box is deleted.
 - Work in `~/work`.
+- If you work towards a goal, a second model judges it only by what you show.
+  Show the proof, such as test results or a list of the files.
 - When you finish a task, write a short `summary.md` to the outbox: what you
   made, how to use it, and what is still open or untested.
 

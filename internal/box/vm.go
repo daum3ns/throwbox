@@ -219,7 +219,7 @@ func (b *Box) Start() error {
 	}
 	for end := time.Now().Add(90 * time.Second); time.Now().Before(end); time.Sleep(300 * time.Millisecond) {
 		if b.ssh("true").Run() == nil {
-			return b.mountShares()
+			return errors.Join(b.mountShares(), b.startWatch())
 		}
 		if on, err := b.Running(); err != nil {
 			return err

@@ -12,9 +12,9 @@ A Linux PC with virtualization (KVM) enabled, and these packages:
 
 | System | Command |
 |---|---|
-| Arch | `sudo pacman -S --needed go make qemu-base libvirt dnsmasq iptables virtiofsd libisoburn openssh libsecret` |
-| Debian, Ubuntu | `sudo apt install golang-go make qemu-system-x86 qemu-utils libvirt-daemon-system libvirt-clients dnsmasq-base virtiofsd xorriso openssh-client libsecret-tools` |
-| Fedora | `sudo dnf install golang make qemu-kvm qemu-img libvirt virtiofsd xorriso openssh-clients libsecret` |
+| Arch | `sudo pacman -S --needed go make qemu-base libvirt dnsmasq iptables virtiofsd libisoburn openssh libsecret libnotify` |
+| Debian, Ubuntu | `sudo apt install golang-go make qemu-system-x86 qemu-utils libvirt-daemon-system libvirt-clients dnsmasq-base virtiofsd xorriso openssh-client libsecret-tools libnotify-bin` |
+| Fedora | `sudo dnf install golang make qemu-kvm qemu-img libvirt virtiofsd xorriso openssh-clients libsecret libnotify` |
 
 Go must be version 1.24 or newer. Then start libvirt, and allow your user to
 use it:
@@ -65,8 +65,20 @@ removes it from the keychain.
     throwbox list
     throwbox attach "my fun project"    # Claude
     throwbox shell "my fun project"     # a normal shell
+    throwbox open "my fun project"      # the results, in your file manager
     throwbox stop "my fun project"
     throwbox delete "my fun project"
+
+Claude can also start by itself and work until a condition is met:
+
+    throwbox new snake --start "Build a snake game as one HTML file" \
+        --win "All tests pass, and the game is in ~/outbox"
+
+A second model checks the win condition after every turn, using Claude Code's
+`/goal`. It only sees what Claude shows and tests nothing itself, so name
+something that Claude can demonstrate. You get a desktop notification when the
+condition is met, or when Claude stops for another reason. `throwbox list` shows
+the condition too. A goal can use a lot of your Claude limit.
 
 Claude works without permission prompts, because the box is its fence. Leave it
 with Ctrl-b and then d, or just close the terminal: it keeps working, and

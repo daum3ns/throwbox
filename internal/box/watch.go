@@ -1,0 +1,211 @@
+package box
+
+import (
+	"bufio"
+	_ "embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+	"syscall"
+	"time"
+	"unicode"
+)
+
+//go:embed watch.py
+var watchScript string
+
+// patience is how long Claude must be quiet before it counts as stopped.
+const patience = 20 * time.Second
+
+// Goal is what Claude works towards. It is stored in goal.json.
+type Goal struct {
+	Text string `json:"text"`
+	Met  bool   `json:"met"`
+}
+
+// Goal returns the last goal, or nil if there never was one.
+func (b *Box) Goal() *Goal {
+	data, err := os.ReadFile(b.path("goal.json"))
+	goal := &Goal{}
+	if err != nil || json.Unmarshal(data, goal) != nil {
+		if b.Win == "" {
+			return nil
+		}
+		return &Goal{Text: clean(b.Win, 200)}
+	}
+	return goal
+}
+
+// event is one line from watch.py.
+type event struct {
+	Event   string `json:"event"`
+	Old     bool   `json:"old"` // happened before the box was started
+	Goal    string `json:"goal"`
+	Text    string `json:"text"`
+	Failed  bool   `json:"failed"`
+	Watched bool   `json:"watched"` // Claude is open in a terminal
+}
+
+// Watch is the background process of a running box. It notices what Claude
+// does and tells the user. It ends when the box is off.
+func (b *Box) Watch() error {
+	for {
+		cmd := b.ssh("python3", "-u", "-", "/home/claude/.claude/projects/-home-claude-work",
+			fmt.Sprint(patience.Seconds()))
+		cmd.Stdin, cmd.Stderr = strings.NewReader(watchScript), os.Stderr
+		out, err := cmd.StdoutPipe()
+		if err != nil {
+			return err
+		}
+		if err := cmd.Start(); err != nil {
+			return err
+		}
+		b.follow(out)
+		cmd.Wait()
+		if on, err := b.Running(); err != nil || !on {
+			return err
+		}
+		time.Sleep(time.Second) // then connect again
+	}
+}
+
+// follow handles events until the connection ends.
+func (b *Box) follow(events io.Reader) {
+	lines := bufio.NewScanner(events)
+	for lines.Scan() {
+		var e event
+		if json.Unmarshal(lines.Bytes(), &e) != nil {
+			continue
+		}
+		title, body, err := b.handle(e)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+		}
+		if title != "" {
+			if err := notify(title, body); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+			}
+		}
+	}
+}
+
+// handle stores what is worth keeping, and returns a message for the user if
+// there is one.
+func (b *Box) handle(e event) (title, body string, err error) {
+	switch e.Event {
+	case "goal":
+		return "", "", b.saveGoal(e.Goal, false)
+	case "met":
+		err := b.saveGoal(e.Goal, true)
+		if e.Old {
+			return "", "", err
+		}
+		return b.Name + ": win condition met", b.goalText(e.Goal) + "\n" + b.Outbox(), err
+	case "stopped":
+		goal := b.Goal()
+		switch {
+		case e.Watched:
+			return "", "", nil
+		case e.Failed:
+			return b.Name + ": Claude stopped with an error", clean(e.Text, 200), nil
+		case goal != nil && !goal.Met:
+			return b.Name + ": Claude stopped, the win condition is not met", clean(e.Text, 200), nil
+		}
+		return b.Name + ": Claude is finished", clean(e.Text, 200) + "\n" + b.Outbox(), nil
+	}
+	return "", "", nil
+}
+
+// goalText shows the win condition as the user wrote it, without the start
+// instructions.
+func (b *Box) goalText(goal string) string {
+	if b.Win != "" && "/goal "+goal == b.task() {
+		goal = b.Win
+	}
+	return clean(goal, 200)
+}
+
+func (b *Box) saveGoal(goal string, met bool) error {
+	data, err := json.Marshal(Goal{b.goalText(goal), met})
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(b.path("goal.json"), append(data, '\n'), 0o600)
+}
+
+// clean makes text from the box safe to show: one line, without control
+// characters, and not too long.
+func clean(s string, limit int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	s = strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return -1
+	}, s)
+	if runes := []rune(s); len(runes) > limit {
+		s = string(runes[:limit-1]) + "…"
+	}
+	return s
+}
+
+// notify shows a message on the desktop. Desktops understand some HTML in the
+// text, so it is escaped.
+func notify(title, body string) error {
+	out, err := exec.Command("notify-send", "--app-name=Throwbox", "--icon=utilities-terminal",
+		"--", title, html.EscapeString(body)).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("notify-send: %w: %s", err, out)
+	}
+	return nil
+}
+
+// executable finds this program. Tests replace it, or they would start
+// themselves over and over.
+var executable = os.Executable
+
+// startWatch starts Watch in the background.
+func (b *Box) startWatch() error {
+	self, err := executable()
+	if err != nil {
+		return err
+	}
+	log, err := os.Create(b.path("watch.log"))
+	if err != nil {
+		return err
+	}
+	defer log.Close()
+	cmd := exec.Command(self, "watch", b.Name)
+	cmd.Stdout, cmd.Stderr = log, log
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true} // closing the terminal does not stop it
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	return cmd.Process.Release()
+}
+
+// maxGoal is a limit of Claude Code.
+const maxGoal = 4000
+
+// task is the first message for Claude, or "" if the user wants to start.
+func (b *Box) task() string {
+	switch {
+	case b.Win == "":
+		return b.Instructions
+	case b.Instructions == "":
+		return "/goal " + b.Win
+	}
+	return "/goal " + b.Instructions + "\n\nDone when: " + b.Win
+}
+
+func (b *Box) checkTask() error {
+	if b.Win != "" && len([]rune(strings.TrimPrefix(b.task(), "/goal "))) > maxGoal {
+		return errors.New("start instructions and win condition are too long, together at most 4000 characters; put details into a file in the inbox")
+	}
+	return nil
+}

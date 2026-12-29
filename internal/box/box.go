@@ -11,7 +11,8 @@
 //	key, key.pub  SSH key that only opens this box
 //
 // libvirt runs the virtual machine, see vm.go. While it runs, there are also a
-// .sock and a .log file for the inbox and the outbox, see share.go.
+// .sock and a .log file for the inbox and the outbox, see share.go, and a
+// background process that writes goal.json and watch.log, see watch.go.
 package box
 
 import (
@@ -33,14 +34,17 @@ import (
 
 // Box is the content of box.json.
 type Box struct {
-	Name    string    `json:"name"`
-	ID      string    `json:"id"` // folder and host name
-	CPUs    int       `json:"cpus"`
-	RAM     int       `json:"ram_gb"`
-	UUID    string    `json:"uuid"`  // the VM and its filter in libvirt
-	CID     uint32    `json:"cid"`   // vsock address of the VM
-	Ports   []int     `json:"ports"` // open TCP ports to the internet
-	Created time.Time `json:"created"`
+	Name  string `json:"name"`
+	ID    string `json:"id"` // folder and host name
+	CPUs  int    `json:"cpus"`
+	RAM   int    `json:"ram_gb"`
+	UUID  string `json:"uuid"`  // the VM and its filter in libvirt
+	CID   uint32 `json:"cid"`   // vsock address of the VM
+	Ports []int  `json:"ports"` // open TCP ports to the internet
+	// What Claude does first, and when it is done. Both may be empty.
+	Instructions string    `json:"instructions,omitempty"`
+	Win          string    `json:"win,omitempty"`
+	Created      time.Time `json:"created"`
 
 	dir string
 }
@@ -93,17 +97,23 @@ func makeID(name string) (string, error) {
 	return id, nil
 }
 
+// Options are the settings of a new box.
+type Options struct {
+	CPUs, RAM         int
+	Instructions, Win string // see Box
+}
+
 // Create makes a new box but does not start it.
-func Create(name string, cpus, ram int) (*Box, error) {
+func Create(name string, o Options) (*Box, error) {
 	name = strings.TrimSpace(name)
 	id, err := makeID(name)
 	if err != nil {
 		return nil, err
 	}
-	if cpus < 1 || cpus > runtime.NumCPU() {
+	if o.CPUs < 1 || o.CPUs > runtime.NumCPU() {
 		return nil, fmt.Errorf("CPU threads must be between 1 and %d", runtime.NumCPU())
 	}
-	if ram < 1 {
+	if o.RAM < 1 {
 		return nil, errors.New("a box needs at least 1 GB of RAM")
 	}
 	base, err := baseImage()
@@ -111,8 +121,12 @@ func Create(name string, cpus, ram int) (*Box, error) {
 		return nil, err
 	}
 
-	b := &Box{Name: name, ID: id, CPUs: cpus, RAM: ram, UUID: randomUUID(), CID: randomCID(), Ports: []int{443},
-		Created: time.Now().Truncate(time.Second), dir: filepath.Join(Home(), id)}
+	b := &Box{Name: name, ID: id, CPUs: o.CPUs, RAM: o.RAM, UUID: randomUUID(), CID: randomCID(), Ports: []int{443},
+		Created: time.Now().Truncate(time.Second), dir: filepath.Join(Home(), id),
+		Instructions: strings.TrimSpace(o.Instructions), Win: strings.TrimSpace(o.Win)}
+	if err := b.checkTask(); err != nil {
+		return nil, err
+	}
 	if err := os.MkdirAll(Home(), 0o700); err != nil {
 		return nil, err
 	}
@@ -248,6 +262,17 @@ func List() ([]*Box, error) {
 	sort.SliceStable(boxes, func(i, j int) bool { return boxes[i].Created.Before(boxes[j].Created) })
 	return boxes, nil
 }
+
+// Outbox is the folder with Claude's results, written short like ~/throwboxes.
+func (b *Box) Outbox() string {
+	if rest, ok := strings.CutPrefix(b.path("outbox"), os.Getenv("HOME")+"/"); ok {
+		return "~/" + rest
+	}
+	return b.path("outbox")
+}
+
+// OpenOutbox shows the outbox in the file manager.
+func (b *Box) OpenOutbox() error { return command("xdg-open", b.path("outbox")) }
 
 // OutboxFiles returns how many entries the outbox has.
 func (b *Box) OutboxFiles() (int, error) {

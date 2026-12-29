@@ -88,6 +88,9 @@ func setup(t *testing.T) {
 	write(t, filepath.Join(bin, "virsh"), fakeVirsh, 0o755)
 	write(t, filepath.Join(bin, "virtiofsd"), fakeVirtiofsd, 0o755)
 	t.Setenv("FAKE", t.TempDir())
+	write(t, filepath.Join(bin, "throwbox"), "#!/bin/sh\necho \"$*\" >> \"$FAKE/self\"\n", 0o755)
+	executable = func() (string, error) { return filepath.Join(bin, "throwbox"), nil }
+	t.Cleanup(func() { executable = os.Executable })
 	write(t, filepath.Join(bin, "ssh-keygen"), "#!/bin/sh\nfor f; do :; done; echo secret > \"$f\"; echo public > \"$f.pub\"\n", 0o755)
 	write(t, filepath.Join(bin, "xorriso"), "#!/bin/sh\nfor d; do :; done; cat \"$d/user-data\" \"$d/meta-data\" > \"${d%/*}/seed.iso\"\n", 0o755)
 	write(t, filepath.Join(bin, "qemu-img"), "#!/bin/sh\nfor f; do :; done; echo \"$@\" > \"$f\"\n", 0o755)
@@ -102,7 +105,7 @@ func write(t *testing.T, path, content string, mode os.FileMode) {
 
 func create(t *testing.T, name string) *Box {
 	t.Helper()
-	b, err := Create(name, 1, 1)
+	b, err := Create(name, Options{CPUs: 1, RAM: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -163,20 +166,20 @@ func TestCreateFindList(t *testing.T) {
 func TestCreateRefuses(t *testing.T) {
 	setup(t)
 	b := create(t, "one")
-	if _, err := Create("ONE", 1, 1); err == nil {
+	if _, err := Create("ONE", Options{CPUs: 1, RAM: 1}); err == nil {
 		t.Error("created the same box twice")
 	}
 	if !exists(b.path("box.json")) {
 		t.Error("the second attempt damaged the first box")
 	}
-	if _, err := Create("cpus", 100000, 1); err == nil {
+	if _, err := Create("cpus", Options{CPUs: 100000, RAM: 1}); err == nil {
 		t.Error("accepted too many CPUs")
 	}
-	if _, err := Create("ram", 1, 0); err == nil {
+	if _, err := Create("ram", Options{CPUs: 1, RAM: 0}); err == nil {
 		t.Error("accepted no RAM")
 	}
 	t.Setenv("THROWBOX_DATA", t.TempDir())
-	if _, err := Create("no image", 1, 1); err == nil || !strings.Contains(err.Error(), "make image") {
+	if _, err := Create("no image", Options{CPUs: 1, RAM: 1}); err == nil || !strings.Contains(err.Error(), "make image") {
 		t.Errorf("err = %v, want a hint to build the image", err)
 	}
 }
@@ -185,7 +188,7 @@ func TestFailedCreateLeavesNothing(t *testing.T) {
 	setup(t)
 	bin, _, _ := strings.Cut(os.Getenv("PATH"), ":")
 	write(t, filepath.Join(bin, "qemu-img"), "#!/bin/sh\necho disk full; exit 1\n", 0o755)
-	if _, err := Create("broken", 1, 1); err == nil || !strings.Contains(err.Error(), "disk full") {
+	if _, err := Create("broken", Options{CPUs: 1, RAM: 1}); err == nil || !strings.Contains(err.Error(), "disk full") {
 		t.Errorf("err = %v", err)
 	}
 	if exists(filepath.Join(Home(), "broken")) {
@@ -494,5 +497,22 @@ func TestClaude(t *testing.T) {
 		if data, _ := os.ReadFile(file); strings.Contains(string(data), testToken) {
 			t.Errorf("the token is stored in %s", file)
 		}
+	}
+}
+
+func TestOutboxPath(t *testing.T) {
+	setup(t)
+	b := create(t, "out")
+	if b.Outbox() != b.path("outbox") {
+		t.Errorf("outside the home folder: %s", b.Outbox())
+	}
+	t.Setenv("HOME", Home())
+	if b.Outbox() != "~/out/outbox" {
+		t.Errorf("in the home folder: %s", b.Outbox())
+	}
+	bin, _, _ := strings.Cut(os.Getenv("PATH"), ":")
+	write(t, filepath.Join(bin, "xdg-open"), "#!/bin/sh\necho \"$1\" > \"$FAKE/opened\"\n", 0o755)
+	if err := b.OpenOutbox(); err != nil || strings.TrimSpace(fake("opened")) != b.path("outbox") {
+		t.Errorf("opened %q, %v", fake("opened"), err)
 	}
 }

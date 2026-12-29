@@ -28,11 +28,14 @@ Usage:
   throwbox login                           store your Claude login, once
   throwbox logout                          remove it again
   throwbox new NAME [--cpus 4] [--ram 4]   create and start a box
+      --start TEXT                         Claude begins with this at once
+      --win TEXT                           Claude works until this is met
   throwbox list [--json]                   show all boxes
   throwbox start NAME                      switch a box on
   throwbox stop NAME                       shut a box down, its disk stays
   throwbox attach NAME                     open Claude in a box
   throwbox shell NAME [COMMAND]            open a shell in a box
+  throwbox open NAME                       show the outbox in the file manager
   throwbox delete NAME                     delete a box forever
       --keep-outbox or --drop-outbox       do not ask about the outbox
       --yes                                do not ask for confirmation
@@ -75,6 +78,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = cmdAttach(args)
 	case "shell":
 		err = cmdShell(args)
+	case "open":
+		err = cmdOpen(args)
 	case "login":
 		err = cmdLogin(args, stdin, stdout)
 	case "logout":
@@ -83,6 +88,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = cmdDelete(args, stdin, stdout)
 	case "port":
 		err = cmdPort(args, stdout)
+	case "watch": // the background process of a running box
+		err = cmdWatch(args)
 	case "vsock": // used by SSH, see internal/box/ssh.go
 		err = cmdVsock(args, stdin, stdout)
 	case "--version", "version":
@@ -139,11 +146,19 @@ func cmdNew(args []string, stdout io.Writer) error {
 	flags := newFlags()
 	cpus := flags.Int("cpus", 4, "")
 	ram := flags.Int("ram", 4, "")
+	start := flags.String("start", "", "")
+	win := flags.String("win", "", "")
 	names, err := parse(flags, args, 1)
 	if err != nil {
 		return err
 	}
-	b, err := box.Create(names[0], *cpus, *ram)
+	hasTask := strings.TrimSpace(*start+*win) != ""
+	if hasTask {
+		if err := box.LoggedIn(); err != nil {
+			return err
+		}
+	}
+	b, err := box.Create(names[0], box.Options{CPUs: *cpus, RAM: *ram, Instructions: *start, Win: *win})
 	if err != nil {
 		return err
 	}
@@ -151,7 +166,14 @@ func cmdNew(args []string, stdout io.Writer) error {
 	if err := b.Start(); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "Ready. Open it with: throwbox attach %s\n", b.ID)
+	if hasTask {
+		if err := b.StartTask(); err != nil {
+			return err
+		}
+		fmt.Fprintf(stdout, "Claude is working. You get a notification when it is done.\nWatch it:  throwbox attach %s\nResults:   %s (throwbox open %s)\n", b.ID, b.Outbox(), b.ID)
+		return nil
+	}
+	fmt.Fprintf(stdout, "Ready.\nOpen Claude:  throwbox attach %s\nResults:      %s (throwbox open %s)\n", b.ID, b.Outbox(), b.ID)
 	return nil
 }
 
@@ -167,7 +189,8 @@ func cmdList(args []string, stdout io.Writer) error {
 	}
 	type item struct {
 		*box.Box
-		Running bool `json:"running"`
+		Running bool      `json:"running"`
+		Goal    *box.Goal `json:"goal"`
 	}
 	items := []item{}
 	for _, b := range boxes {
@@ -175,7 +198,7 @@ func cmdList(args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		items = append(items, item{b, on})
+		items = append(items, item{b, on, b.Goal()})
 	}
 	if *asJSON {
 		return printJSON(stdout, items)
@@ -185,13 +208,20 @@ func cmdList(args []string, stdout io.Writer) error {
 		return nil
 	}
 	table := tabwriter.NewWriter(stdout, 0, 0, 3, ' ', 0)
-	fmt.Fprintln(table, "NAME\tSTATE\tCPU\tRAM\tCREATED")
+	fmt.Fprintln(table, "NAME\tSTATE\tCPU\tRAM\tCREATED\tWIN CONDITION")
 	for _, b := range items {
 		state := "stopped"
 		if b.Running {
 			state = "running"
 		}
-		fmt.Fprintf(table, "%s\t%s\t%d\t%d GB\t%s\n", b.Name, state, b.CPUs, b.RAM, b.Created.Format("2006-01-02 15:04"))
+		goal := ""
+		if b.Goal != nil {
+			goal = "[ ] " + b.Goal.Text
+			if b.Goal.Met {
+				goal = "[x] " + b.Goal.Text
+			}
+		}
+		fmt.Fprintf(table, "%s\t%s\t%d\t%d GB\t%s\t%s\n", b.Name, state, b.CPUs, b.RAM, b.Created.Format("2006-01-02 15:04"), goal)
 	}
 	return table.Flush()
 }
@@ -237,6 +267,18 @@ func cmdShell(args []string) error {
 		return err
 	}
 	return b.Shell(args[1:])
+}
+
+func cmdOpen(args []string) error {
+	names, err := parse(newFlags(), args, 1)
+	if err != nil {
+		return err
+	}
+	b, err := box.Find(names[0])
+	if err != nil {
+		return err
+	}
+	return b.OpenOutbox()
 }
 
 func cmdLogin(args []string, stdin io.Reader, stdout io.Writer) error {
@@ -412,4 +454,16 @@ func printJSON(stdout io.Writer, value any) error {
 	out := json.NewEncoder(stdout)
 	out.SetIndent("", "  ")
 	return out.Encode(value)
+}
+
+func cmdWatch(args []string) error {
+	names, err := parse(newFlags(), args, 1)
+	if err != nil {
+		return err
+	}
+	b, err := box.Find(names[0])
+	if err != nil {
+		return err
+	}
+	return b.Watch()
 }

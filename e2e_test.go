@@ -42,7 +42,19 @@ func TestE2E(t *testing.T) {
 	id := fmt.Sprintf("uebungs-box-%d", os.Getpid())
 	t.Cleanup(func() { tbox("delete", name, "--yes", "--drop-outbox") })
 
-	must("new", name, "--ram", "2", "--cpus", "2")
+	// Stand-ins for the keychain and for notifications.
+	const token = "sk-ant-oat01-this_is-only_a-test-token"
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "secret-tool"), []byte("#!/bin/sh\necho "+token+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	notes := filepath.Join(t.TempDir(), "notes")
+	if err := os.WriteFile(filepath.Join(bin, "notify-send"), []byte("#!/bin/sh\nshift 3; echo \"$1 | $2\" >> "+notes+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+
+	must("new", name, "--ram", "2", "--cpus", "2", "--start", "Say \"hi\" for $5", "--win", "It's done")
 	if out := must("list"); !strings.Contains(out, "running") {
 		t.Errorf("list: %s", out)
 	}
@@ -55,7 +67,7 @@ func TestE2E(t *testing.T) {
 		"git config user.name":           "claude",
 		"systemctl --failed --no-legend": "",
 		"claude --version >/dev/null && echo works": "works",
-		"ls":           "inbox\noutbox",
+		"ls":           "inbox\noutbox\nwork",
 		"ls -A ~/.ssh": "authorized_keys",
 		"pgrep -u claude -t tty1 -x bash | wc -l": "1", // the screen in virt-manager
 	} {
@@ -145,15 +157,33 @@ func TestE2E(t *testing.T) {
 		t.Errorf("the box changed the inbox: %q", got)
 	}
 
+	// The real Claude Code started by itself. The token is not valid, so it
+	// reports an error, and the goal stays open. This costs nothing.
+	noted := func(want string) {
+		t.Helper()
+		for range 80 {
+			if data, _ := os.ReadFile(notes); strings.Contains(string(data), want) {
+				return
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+		data, _ := os.ReadFile(notes)
+		t.Errorf("no notification %q, only: %s", want, data)
+	}
+	noted(name + ": Claude stopped with an error")
+	if out := must("list"); !strings.Contains(out, "[ ] It's done") {
+		t.Errorf("list: %s", out)
+	}
+	inside(`echo '{"type":"attachment","attachment":{"type":"goal_status","met":true,"condition":"Say \"hi\" for $5\n\nDone when: It'\''s done"}}' >> $(ls .claude/projects/-home-claude-work/*.jsonl)`)
+	noted("win condition met | It")
+	if out := must("list"); !strings.Contains(out, "[x] It's done") {
+		t.Errorf("list: %s", out)
+	}
+	inside("tmux kill-server; rm -r .claude/projects")
+
 	// Claude gets the token and its instructions, and keeps working after the
 	// terminal is closed. A small program plays Claude, and another one the
 	// keychain, so this needs no login.
-	const token = "sk-ant-oat01-this_is-only_a-test-token"
-	bin := t.TempDir()
-	if err := os.WriteFile(filepath.Join(bin, "secret-tool"), []byte("#!/bin/sh\necho "+token+"\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	inside(`printf '%s\n' '#!/bin/bash' 'echo "$CLAUDE_CODE_OAUTH_TOKEN $PWD $*" > ~/outbox/claude; exec sleep 600' |
 		sudo tee /usr/local/bin/claude > /dev/null; sudo chmod 755 /usr/local/bin/claude`)
 	attach := func() string {
@@ -230,7 +260,8 @@ func TestE2E(t *testing.T) {
 	if kept, _ := filepath.Glob(filepath.Join(home, "_kept", id+"-*", "result")); len(kept) != 1 {
 		t.Errorf("the outbox is lost: %v", kept)
 	}
-	if out, err := exec.Command("pgrep", "-af", home).Output(); err == nil {
+	time.Sleep(time.Second) // for the connections to the box to end
+	if out, err := exec.Command("pgrep", "-af", home+"|throwbox watch "+name).Output(); err == nil {
 		t.Errorf("still running: %s", out)
 	}
 	for _, list := range [][]string{{"list", "--all", "--name"}, {"nwfilter-list"}} {

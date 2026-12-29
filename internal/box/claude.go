@@ -68,10 +68,16 @@ umask 077
 sudo install -d -o claude -g claude -m 700 /run/throwbox
 printf %%s %s > /run/throwbox/token
 printf %%s %s > /run/throwbox/prompt.md
+printf %%s %s > /run/throwbox/task
 cat > /run/throwbox/start.sh <<'END'
 cd ~/work
 export CLAUDE_CODE_OAUTH_TOKEN=$(cat /run/throwbox/token)
 options=(--dangerously-skip-permissions --append-system-prompt-file /run/throwbox/prompt.md)
+task=$(cat /run/throwbox/task)
+if [ -n "$task" ]; then
+    rm /run/throwbox/task
+    exec claude "${options[@]}" -- "$task"
+fi
 if ls ~/.claude/projects/-home-claude-work/*.jsonl > /dev/null 2>&1; then
     options+=(--continue)
 fi
@@ -88,6 +94,7 @@ set -as terminal-features ',*:RGB'
 set -g escape-time 10
 set -g history-limit 50000
 set -g mouse on
+set -g focus-events on
 set -g status-left ' #H '
 set -g status-left-length 45
 set -g status-right ' Ctrl-b d: leave, Claude keeps working '
@@ -96,9 +103,38 @@ set -g window-status-current-format ''
 END
 `
 
-// Claude opens Claude Code in the terminal. It runs inside tmux, so it keeps
-// working when the terminal is closed, and the next call shows it again.
+// session opens or joins the terminal session that Claude runs in. tmux keeps
+// it going when nobody is connected.
+const session = "LANG=C.UTF-8 tmux new-session -A -s claude"
+
+// LoggedIn returns an error if there is no token yet.
+func LoggedIn() error {
+	_, err := loadToken()
+	return err
+}
+
+// Claude opens Claude Code in the terminal. It keeps working when the terminal
+// is closed, and the next call shows it again.
 func (b *Box) Claude() error {
+	if err := b.prepareClaude(""); err != nil {
+		return err
+	}
+	return b.terminal("-t", session+" bash /run/throwbox/start.sh")
+}
+
+// StartTask lets Claude begin with the start instructions and the win
+// condition, without a terminal.
+func (b *Box) StartTask() error {
+	if err := b.prepareClaude(b.task()); err != nil {
+		return err
+	}
+	if out, err := b.ssh(session + " -d -x 120 -y 40 bash /run/throwbox/start.sh").CombinedOutput(); err != nil {
+		return fmt.Errorf("could not start Claude: %w: %s", err, strings.TrimSpace(string(out)))
+	}
+	return nil
+}
+
+func (b *Box) prepareClaude(task string) error {
 	if err := b.mustRun(); err != nil {
 		return err
 	}
@@ -107,11 +143,11 @@ func (b *Box) Claude() error {
 		return err
 	}
 	setup := b.ssh("bash", "-s")
-	setup.Stdin = strings.NewReader(fmt.Sprintf(claudeSetup, bashQuote(token), bashQuote(prompts.Base)))
+	setup.Stdin = strings.NewReader(fmt.Sprintf(claudeSetup, bashQuote(token), bashQuote(prompts.Base), bashQuote(task)))
 	if out, err := setup.CombinedOutput(); err != nil {
 		return fmt.Errorf("could not prepare the box: %w: %s", err, strings.TrimSpace(string(out)))
 	}
-	return b.terminal("-t", "LANG=C.UTF-8 tmux new-session -A -s claude bash /run/throwbox/start.sh")
+	return nil
 }
 
 func bashQuote(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }

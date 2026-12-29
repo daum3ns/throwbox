@@ -16,7 +16,7 @@ import (
 // The box is not trusted, so your own SSH settings, keys and agent stay out
 // of it. The connection runs through "throwbox vsock", see Connect.
 func (b *Box) ssh(args ...string) *exec.Cmd {
-	self, err := os.Executable()
+	self, err := executable()
 	if err != nil {
 		self = "throwbox"
 	}

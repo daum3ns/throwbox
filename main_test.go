@@ -49,6 +49,9 @@ func makeBox(t *testing.T) (home string) {
 	if err := os.WriteFile(filepath.Join(bin, "virsh"), []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.WriteFile(filepath.Join(bin, "secret-tool"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	t.Setenv("THROWBOX_HOME", home)
 	outbox := filepath.Join(home, "demo", "outbox")
@@ -114,6 +117,7 @@ func TestCommandMistakes(t *testing.T) {
 		{"new", 2, "name of the box is missing"},
 		{"new my fun", 2, "need quotes"},
 		{"new x --cpu 3", 2, "not defined"},
+		{"new x --win done", 1, "throwbox login"},
 		{"port", 2, "say what to do"},
 		{"port shut demo", 2, "unknown command"},
 		{"port open demo", 2, "port is missing"},

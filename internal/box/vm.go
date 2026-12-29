@@ -95,6 +95,8 @@ var templates = template.Must(template.New("").Funcs(template.FuncMap{"xml": esc
     <graphics type='vnc'><listen type='none'/></graphics>
     <video><model type='vga'/></video>
     <input type='keyboard' bus='virtio'/>
+    <!-- Reports how much RAM is used. -->
+    <memballoon model='virtio'><stats period='3'/></memballoon>
   </devices>
   <!-- Run as the user, who owns the files, instead of a system account. -->
   <seclabel type='static' model='dac' relabel='no'><label>+{{.UID}}:+{{.GID}}</label></seclabel>

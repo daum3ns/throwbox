@@ -3,6 +3,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"throwbox/internal/box"
+	"throwbox/internal/gui"
 )
 
 // version is set by the Makefile.
@@ -26,6 +28,7 @@ var version = "dev"
 const usage = `Throwbox runs Claude Code in disposable virtual machines.
 
 Usage:
+  throwbox gui                             open Throwbox in the browser
   throwbox login                           store your Claude login, once
   throwbox logout                          remove it again
   throwbox new NAME [--cpus 4] [--ram 4]   create and start a box
@@ -38,6 +41,7 @@ Usage:
   throwbox attach NAME                     open Claude in a box
   throwbox shell NAME [COMMAND]            open a shell in a box
   throwbox open NAME                       show the outbox in the file manager
+  throwbox stats [--json]                  CPU and RAM of running boxes
   throwbox usage [--json]                  tokens per box
   throwbox limit NAME 500k                 stop the box at this many tokens a day
   throwbox limit --all 2M                  the same for all boxes together
@@ -92,6 +96,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = cmdLogout(args, stdout)
 	case "delete":
 		err = cmdDelete(args, stdin, stdout)
+	case "gui":
+		err = cmdGUI(args, stdout)
+	case "stats":
+		err = cmdStats(args, stdout)
 	case "usage":
 		err = cmdUsage(args, stdout)
 	case "limit":
@@ -205,6 +213,9 @@ func cmdList(args []string, stdout io.Writer) error {
 	type item struct {
 		*box.Box
 		Running bool      `json:"running"`
+		State   string    `json:"state"` // running, stopped or limit reached
+		Inbox   []string  `json:"inbox"`
+		Outbox  []string  `json:"outbox"`
 		Goal    *box.Goal `json:"goal"`
 	}
 	items := []item{}
@@ -213,7 +224,15 @@ func cmdList(args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		items = append(items, item{b, on, b.Goal()})
+		state := "stopped"
+		if on {
+			state = "running"
+		} else if budget, err := b.Budget(time.Now()); err != nil {
+			return err
+		} else if budget.Reached() {
+			state = "limit reached"
+		}
+		items = append(items, item{b, on, state, b.Files("inbox"), b.Files("outbox"), b.Goal()})
 	}
 	if *asJSON {
 		return printJSON(stdout, items)
@@ -225,14 +244,6 @@ func cmdList(args []string, stdout io.Writer) error {
 	table := tabwriter.NewWriter(stdout, 0, 0, 3, ' ', 0)
 	fmt.Fprintln(table, "NAME\tSTATE\tCPU\tRAM\tCREATED\tWIN CONDITION")
 	for _, b := range items {
-		state := "stopped"
-		if b.Running {
-			state = "running"
-		} else if budget, err := b.Budget(time.Now()); err != nil {
-			return err
-		} else if budget.Reached() {
-			state = "limit reached"
-		}
 		goal := ""
 		if b.Goal != nil {
 			goal = "[ ] " + b.Goal.Text
@@ -240,7 +251,7 @@ func cmdList(args []string, stdout io.Writer) error {
 				goal = "[x] " + b.Goal.Text
 			}
 		}
-		fmt.Fprintf(table, "%s\t%s\t%d\t%d GB\t%s\t%s\n", b.Name, state, b.CPUs, b.RAM, b.Created.Format("2006-01-02 15:04"), goal)
+		fmt.Fprintf(table, "%s\t%s\t%d\t%d GB\t%s\t%s\n", b.Name, b.State, b.CPUs, b.RAM, b.Created.Format("2006-01-02 15:04"), goal)
 	}
 	return table.Flush()
 }
@@ -473,6 +484,43 @@ func printJSON(stdout io.Writer, value any) error {
 	out := json.NewEncoder(stdout)
 	out.SetIndent("", "  ")
 	return out.Encode(value)
+}
+
+func cmdStats(args []string, stdout io.Writer) error {
+	flags := newFlags()
+	asJSON := flags.Bool("json", false, "")
+	if _, err := parse(flags, args, 0); err != nil {
+		return err
+	}
+	stats, err := box.AllStats()
+	if err != nil {
+		return err
+	}
+	if *asJSON {
+		return printJSON(stdout, stats)
+	}
+	table := tabwriter.NewWriter(stdout, 0, 0, 3, ' ', 0)
+	fmt.Fprintln(table, "NAME\tCPU\tRAM")
+	for _, s := range stats {
+		fmt.Fprintf(table, "%s\t%d%%\t%.1f / %d GB\n", s.Name, s.CPU, s.UsedGB, s.RAM)
+	}
+	return table.Flush()
+}
+
+func cmdGUI(args []string, stdout io.Writer) error {
+	if _, err := parse(newFlags(), args, 0); err != nil {
+		return err
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	return gui.Serve(ctx, self, func(url string) {
+		fmt.Fprintf(stdout, "Throwbox is open in your browser. If not, open this address once:\n%s\nCtrl-C closes it. Your boxes keep running.\n", url)
+		exec.Command("xdg-open", url).Start()
+	})
 }
 
 func cmdUsage(args []string, stdout io.Writer) error {

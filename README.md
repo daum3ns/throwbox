@@ -3,8 +3,8 @@
 Run Claude Code in disposable virtual machines, so it can work on its own
 without touching your computer.
 
-**Status:** early development. Claude works in its boxes, but there is no graphical
-interface yet.
+**Status:** early development. The command line is complete. The graphical
+interface is still growing.
 
 ## Requirements
 
@@ -58,6 +58,15 @@ A box gets the token when you open Claude in it, and keeps it only in memory.
 Claude can read it there, though. If you ever suspect that it leaked, revoke it
 in your Claude account; deleting the box is not enough. `throwbox logout`
 removes it from the keychain.
+
+## In the browser
+
+    throwbox gui
+
+This opens Throwbox in your browser. Only your computer can reach the page, and
+only the browser window that was opened with it. The page runs the same commands
+as described below and shows them at the bottom. Ctrl-C in the terminal closes
+it; your boxes keep running.
 
 ## Boxes
 
@@ -166,8 +175,8 @@ Add your own Debian packages to `image/packages.txt`.
     make test-e2e  test with a real box, needs the base image
     make check     check formatting and common mistakes
 
-`docs/mockup.html` shows the planned interface with sample data. Open it in a
-browser.
+`docs/mockup.html` shows the planned interface with sample data. The real one is
+in `internal/gui/web`: plain HTML, CSS and JavaScript, without a build step.
 
 ## License
 

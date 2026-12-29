@@ -267,6 +267,16 @@ func (b *Box) Outbox() string {
 // OpenOutbox shows the outbox in the file manager.
 func (b *Box) OpenOutbox() error { return command("xdg-open", b.path("outbox")) }
 
+// Files returns the names in the inbox or outbox.
+func (b *Box) Files(folder string) []string {
+	names := []string{}
+	entries, _ := os.ReadDir(b.path(folder))
+	for _, entry := range entries {
+		names = append(names, clean(entry.Name(), 100))
+	}
+	return names
+}
+
 // OutboxFiles returns how many entries the outbox has.
 func (b *Box) OutboxFiles() (int, error) {
 	entries, err := os.ReadDir(b.path("outbox"))

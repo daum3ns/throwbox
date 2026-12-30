@@ -44,6 +44,10 @@ With the `ufw` firewall, also let the boxes through:
     make image        # downloads about 1 GB, takes a few minutes
     throwbox
 
+Without Go, download the `.tar.gz` file of a
+[release](https://github.com/daum3ns/throwbox/releases) instead, unpack it, and
+run `sudo make install` and `throwbox` in its folder.
+
 The first start checks everything and asks for your Claude login. It also builds
 the image if you left out `make image`. `sudo make uninstall` removes the program
 again, but not your boxes.
@@ -75,5 +79,5 @@ More: [how to use it](docs/usage.md) and [how it protects you](docs/security.md)
 `make check` looks for common mistakes. Throwbox is written in Go without
 dependencies; the page in `internal/gui/web` needs no build step.
 
-MIT license. Throwbox includes xterm.js (MIT, see `internal/gui/web/xterm`) and
-the letters of its logo from the font Saira Stencil One (see `docs/licenses`).
+MIT license. Throwbox includes xterm.js and the letters of its logo from the
+font Saira Stencil One, see `docs/licenses`.

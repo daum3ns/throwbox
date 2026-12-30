@@ -22,7 +22,7 @@ jobs:
           go-version: stable
       - run: make check
       - run: make test
-      - run: make
+      - run: make dist
 
   # The steps from the README, on a clean system.
   install:

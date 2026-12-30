@@ -1,4 +1,5 @@
 /throwbox
+/dist/
 *.qcow2
 *.iso
 .env

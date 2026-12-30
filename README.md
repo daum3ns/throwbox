@@ -75,4 +75,5 @@ More: [how to use it](docs/usage.md) and [how it protects you](docs/security.md)
 `make check` looks for common mistakes. Throwbox is written in Go without
 dependencies; the page in `internal/gui/web` needs no build step.
 
-MIT license. It includes xterm.js, see `internal/gui/web/xterm`.
+MIT license. Throwbox includes xterm.js (MIT, see `internal/gui/web/xterm`) and
+the letters of its logo from the font Saira Stencil One (see `docs/licenses`).

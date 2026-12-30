@@ -46,6 +46,9 @@ something that Claude can demonstrate.
 You get a notification when the condition is met, or when Claude stops for
 another reason. The list shows `[ ]` or `[x]`.
 
+To read both texts again, click "Instructions" on the page of the box, or run
+`throwbox show "my game"`.
+
 ## Usage and daily limit
 
     throwbox usage

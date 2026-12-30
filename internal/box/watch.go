@@ -113,6 +113,9 @@ func (w *watcher) on(e event) error {
 	if err != nil {
 		return err
 	}
+	if err := b.stillRuns(w.now()); err != nil {
+		return err
+	}
 	if e.Usage != nil {
 		if err := b.addUsage(e.Usage); err != nil {
 			return err

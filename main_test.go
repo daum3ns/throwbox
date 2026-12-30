@@ -87,7 +87,7 @@ func makeBox(t *testing.T) (home string) {
 	}
 	for path, content := range map[string]string{
 		filepath.Join(outbox, "result"):         "x",
-		filepath.Join(home, "demo", "box.json"): `{"name":"Demo","id":"demo","cpus":1,"ram_gb":1,"cid":5000,"uuid":"u","ports":[443]}`,
+		filepath.Join(home, "demo", "box.json"): `{"name":"Demo","id":"demo","cpus":1,"ram_gb":1,"cid":5000,"instructions":"Read it\nBuild it","win":"All pass","uuid":"u","ports":[443]}`,
 	} {
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			t.Fatal(err)
@@ -177,7 +177,7 @@ func TestCommandMistakes(t *testing.T) {
 
 func TestList(t *testing.T) {
 	makeBox(t)
-	for args, want := range map[string]string{"list": "stopped", "list --json": `"running": false`, "usage": "all boxes", "stop --all": "No box is running", "limit demo 500k": "at most 500k", "limit --all 2M": "at most 2M", "port list demo": "443", "port open demo 22": "Port 22 is open", "port list demo --json": "443"} {
+	for args, want := range map[string]string{"list": "stopped", "list --json": `"running": false`, "usage": "all boxes", "stop --all": "No box is running", "limit demo 500k": "at most 500k", "limit --all 2M": "at most 2M", "show demo": "Start instructions:\nRead it\nBuild it\n\nWin condition:\nAll pass\n", "port list demo": "443", "port open demo 22": "Port 22 is open", "port list demo --json": "443"} {
 		var out bytes.Buffer
 		if code := run(strings.Fields(args), nil, &out, &out); code != 0 || !strings.Contains(out.String(), want) {
 			t.Errorf("%s: code %d, output %q", args, code, out.String())

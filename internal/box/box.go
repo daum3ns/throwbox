@@ -12,7 +12,8 @@
 //
 // libvirt runs the virtual machine, see vm.go. While it runs, there are also a
 // .sock and a .log file for the inbox and the outbox, see share.go, and a
-// background process that writes goal.json, working.json, usage.json and watch.log, see watch.go.
+// background process that writes goal.json, working.json,
+// usage.json and watch.log, see watch.go. runtime.json is in runtime.go.
 package box
 
 import (

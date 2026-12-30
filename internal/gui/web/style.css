@@ -68,3 +68,4 @@ footer code{flex:1;font:inherit;overflow:hidden;text-overflow:ellipsis;white-spa
 .toast.bad{border-color:var(--bad)}.toast span{white-space:pre-wrap;overflow-wrap:anywhere;max-width:460px}
 .left td,.left th{text-align:left}
 #limitform label{display:block;margin-top:8px}
+.prompt{max-height:32vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:9px 11px;border:1px solid var(--line);border-radius:7px;background:var(--side)}#dtask{width:min(640px,92vw)}

@@ -231,9 +231,10 @@ func (b *Box) start() error {
 		stopShares()
 		return err
 	}
+	noted := b.beginRun(time.Now())
 	for end := time.Now().Add(90 * time.Second); time.Now().Before(end); time.Sleep(300 * time.Millisecond) {
 		if b.ssh("true").Run() == nil {
-			return errors.Join(b.setup(), b.startWatch())
+			return errors.Join(noted, b.setup(), b.startWatch())
 		}
 		if on, err := b.Running(); err != nil {
 			return err
@@ -282,11 +283,11 @@ func (b *Box) shutDown(goOn bool) error {
 				return err
 			} else if !on {
 				// Being switched off looks like an interruption in the log.
-				return b.setWorking(goOn)
+				return errors.Join(b.stillRuns(time.Now()), b.setWorking(goOn))
 			}
 		}
 	}
-	return errors.Join(b.powerOff(), b.setWorking(goOn))
+	return errors.Join(b.powerOff(), b.stillRuns(time.Now()), b.setWorking(goOn))
 }
 
 // StopAll shuts down all running boxes at the same time and returns their

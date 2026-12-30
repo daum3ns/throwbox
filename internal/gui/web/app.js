@@ -35,6 +35,17 @@ async function act(...args){
 const box=()=>boxes.find(b=>b.id===cur);
 const used=b=>usage.boxes.find(u=>u.name===b.name)||{today:0,week:0,total:0,limit:0};
 const tokens=n=>n>=999500?+(n/1e6).toFixed(2)+' M':n>=1000?Math.round(n/1000)+' k':String(n);
+// A start on another day is shown with its date. Boxes started by an older version have none.
+const clock=iso=>{
+ const t=new Date(iso);
+ if(t.getFullYear()<2000)return '–';
+ const time=t.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+ return t.toDateString()===new Date().toDateString()?time:t.toLocaleDateString()+' '+time;
+};
+const duration=s=>{
+ const m=Math.floor(s/60),h=Math.floor(m/60),d=Math.floor(h/24);
+ return d?`${d} d ${h%24} h`:h?`${h} h ${m%60} min`:`${m} min`;
+};
 const percent=(a,b)=>b?Math.round(100*a/b):0;
 // Meters like in htop: [||||||......] 38%
 const bars=(pct,n=14)=>{const f=Math.max(0,Math.min(n,Math.round(pct*n/100)));return `<i>${'|'.repeat(f)}</i><u>${'.'.repeat(n-f)}</u>`;};
@@ -96,7 +107,7 @@ const PAGES={
 // The page of a box has parts that change on their own, so that the terminal
 // stays as it is.
 const PARTS={
- head(b){return `${carton(state(b),46)}<div class="grow"><h1>${esc(b.name)}</h1><small>${esc(label(b))}</small>${win(b)}</div>${power(b)}<button class="bad" data-a="del" data-id="${b.id}" ${busy[b.id]?'disabled':''}>Delete</button>`;},
+ head(b){return `${carton(state(b),46)}<div class="grow"><h1>${esc(b.name)}</h1><small>${esc(label(b))}</small>${win(b)}</div>${b.instructions||b.win?'<button data-a="task">Instructions</button>':''}${power(b)}<button class="bad" data-a="del" data-id="${b.id}" ${busy[b.id]?'disabled':''}>Delete</button>`;},
  files(b){
   const u=used(b),files=a=>a.length?'<ul>'+a.map(f=>`<li>${esc(f)}</li>`).join('')+'</ul>':'<div class="dim">Empty</div>';
   return `<div class="drop in" id="inbox"><h2>Inbox</h2>${files(b.inbox)}<label class="upload">Add files<input type="file" multiple id="upload"></label> <small>or drop them here</small></div>
@@ -107,7 +118,8 @@ const PARTS={
     <label><small>Daily limit, like 500k</small><span class="inline"><input id="limit" value="${b.limit?tokens(b.limit).replace(' ',''):''}" placeholder="off" autocomplete="off" title="At the limit, Claude saves its work and the box shuts down."><button>Set</button></span></label></form>
    <form class="drop" id="portform"><h2>Open ports</h2><div class="ports">${b.ports.map(p=>`<button type="button" data-a="closeport" data-port="${p}" title="Close port ${p}">${p} ×</button>`).join('')||'<span class="dim">None</span>'}</div>
     <span class="inline"><input id="port" inputmode="numeric" placeholder="22" aria-label="Port to open" autocomplete="off"><button>Open</button></span></form>
-   <div class="drop"><h2>Computer</h2><div><small>CPU</small><br>${meter('cpu-'+b.id,12)}</div><div><small>RAM</small><br>${meter('ram-'+b.id,12)}</div></div>`;
+   <div class="drop"><h2>Computer</h2><div><small>CPU</small><br>${meter('cpu-'+b.id,12)}</div><div><small>RAM</small><br>${meter('ram-'+b.id,12)}</div>
+    <div><small>Running since</small><br>${b.running?clock(b.since):'–'}</div><div><small>Total run time</small><br>${duration(b.run_seconds)}</div></div>`;
  },
 };
 // put only replaces what has changed, and leaves a part alone while the user
@@ -241,6 +253,12 @@ const ACTIONS={
  closeport:t=>act('port','close',cur,t.dataset.port),
  close:t=>t.closest('dialog').close(''),
  new(){$('dnew').querySelector('form').reset();showPicked();$('dnew').returnValue='';$('dnew').showModal();},
+ task(){
+  const b=box();
+  $('tname').textContent=b.name;
+  $('tstart').textContent=b.instructions||'None';$('twin').textContent=b.win||'None';
+  $('dtask').showModal();
+ },
  stopall(){$('dstop').returnValue='';$('dstop').showModal();},
  del(){
   const b=box(),n=b.outbox.length;

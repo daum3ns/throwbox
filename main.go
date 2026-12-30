@@ -43,6 +43,7 @@ Usage:
                                            used several times
       --later                              only create it, "start" begins
   throwbox list [--json]                   show all boxes
+  throwbox show NAME                       its start instructions and win condition
   throwbox start NAME                      switch a box on; Claude goes on if it was
                                            interrupted
   throwbox stop NAME                       shut a box down, its disk stays
@@ -97,6 +98,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = cmdList(args, stdout)
 	case "start", "stop":
 		err = cmdPower(name, args, stdout)
+	case "show":
+		err = cmdShow(args, stdout)
 	case "attach":
 		err = cmdAttach(args)
 	case "shell":
@@ -261,6 +264,8 @@ func cmdList(args []string, stdout io.Writer) error {
 		Inbox   []string  `json:"inbox"`
 		Outbox  []string  `json:"outbox"`
 		Goal    *box.Goal `json:"goal"`
+		Since   time.Time `json:"since"`       // the last start
+		Seconds int       `json:"run_seconds"` // all runs together
 	}
 	items := []item{}
 	for _, b := range boxes {
@@ -276,7 +281,8 @@ func cmdList(args []string, stdout io.Writer) error {
 		} else if budget.Reached() {
 			state = "limit reached"
 		}
-		items = append(items, item{b, on, state, b.Files("inbox"), b.Files("outbox"), b.Goal()})
+		since, total := b.Runtime(on, time.Now())
+		items = append(items, item{b, on, state, b.Files("inbox"), b.Files("outbox"), b.Goal(), since, int(total.Seconds())})
 	}
 	if *asJSON {
 		return printJSON(stdout, items)
@@ -325,6 +331,24 @@ func cmdPower(action string, args []string, stdout io.Writer) error {
 		return err
 	}
 	fmt.Fprintf(stdout, "%q is stopped.\n", b.Name)
+	return nil
+}
+
+func cmdShow(args []string, stdout io.Writer) error {
+	names, err := parse(newFlags(), args, 1)
+	if err != nil {
+		return err
+	}
+	b, err := box.Find(names[0])
+	if err != nil {
+		return err
+	}
+	for _, part := range [][2]string{{"Start instructions", b.Instructions}, {"Win condition", b.Win}} {
+		if part[1] == "" {
+			part[1] = "none"
+		}
+		fmt.Fprintf(stdout, "%s:\n%s\n\n", part[0], part[1])
+	}
 	return nil
 }
 

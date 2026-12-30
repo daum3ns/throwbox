@@ -78,6 +78,27 @@ func isOn(t *testing.T, b *Box) bool {
 	return on
 }
 
+// notesFolder is where the stand-ins write what they were told. Some of them run
+// in the background and may still write when the test ends, which is why
+// t.TempDir can fail to delete it.
+func notesFolder(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "throwbox-test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for range 200 {
+			if err = os.RemoveAll(dir); err == nil {
+				return
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Error(err)
+	})
+	return dir
+}
+
 // setup gives the test its own home and replaces all outside programs.
 func setup(t *testing.T) {
 	t.Helper()
@@ -91,7 +112,7 @@ func setup(t *testing.T) {
 	write(t, filepath.Join(bin, "secret-tool"), fakeSecretTool, 0o755)
 	write(t, filepath.Join(bin, "virsh"), fakeVirsh, 0o755)
 	write(t, filepath.Join(bin, "virtiofsd"), fakeVirtiofsd, 0o755)
-	t.Setenv("FAKE", t.TempDir())
+	t.Setenv("FAKE", notesFolder(t))
 	write(t, filepath.Join(bin, "throwbox"), "#!/bin/sh\necho \"$*\" >> \"$FAKE/self\"\n", 0o755)
 	executable = func() (string, error) { return filepath.Join(bin, "throwbox"), nil }
 	t.Cleanup(func() { executable = Executable })

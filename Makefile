@@ -48,7 +48,7 @@ dist:
 	mkdir -p dist
 	tar --sort=name --owner=0 --group=0 --numeric-owner --mode=u+w,go=rX \
 		--mtime=@$$(git log -1 --format=%ct) --transform='s,^,$(NAME)/,' -I 'gzip -n' \
-		-cf dist/$(NAME).tar.gz throwbox Makefile README.md LICENSE desktop docs
+		-cf dist/$(NAME).tar.gz throwbox Makefile README.md CHANGELOG.md LICENSE desktop docs
 	cd dist && sha256sum $(NAME).tar.gz > SHA256SUMS
 
 clean:

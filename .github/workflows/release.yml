@@ -1,6 +1,8 @@
 name: Release
 
-# Publish a version with: git tag v0.1.0 && git push origin v0.1.0
+# To publish a version, move the changes in CHANGELOG.md from "Unreleased" to the
+# new version, commit and push that, and then:
+# git tag v0.1.0 && git push origin v0.1.0
 on:
   push:
     tags: ["v*"]
@@ -23,6 +25,11 @@ jobs:
           fetch-depth: 0
       - name: Only release what is on main
         run: git merge-base --is-ancestor HEAD origin/main
+      - name: Take the notes from the changelog
+        run: |
+          awk -v start="## [${GITHUB_REF_NAME#v}]" \
+            'index($0, start) == 1 { on = 1; next } /^## \[|^\[/ { on = 0 } on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          grep -q '[a-z]' "$RUNNER_TEMP/notes.md" || { echo "CHANGELOG.md has nothing about $GITHUB_REF_NAME"; exit 1; }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: stable
@@ -36,6 +43,6 @@ jobs:
         with:
           subject-path: dist/*.tar.gz
       - name: Publish
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --notes-file "$RUNNER_TEMP/notes.md"
         env:
           GH_TOKEN: ${{ github.token }}
